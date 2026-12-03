@@ -1,0 +1,111 @@
+import { ACCEPTED_MIME_TYPES, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_MB } from './constants'
+import type { DocumentFileType, ReminderItem, ReminderStatus } from '@/types'
+
+export function formatBytes(bytes: number, decimals = 1): string {
+  if (bytes <= 0) return '0 B'
+  const k = 1024
+  const dm = decimals < 0 ? 0 : decimals
+  const sizes = ['B', 'KB', 'MB', 'GB']
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1)
+  const value = bytes / Math.pow(k, i)
+  return `${value.toFixed(i === 0 ? 0 : dm)} ${sizes[i]}`
+}
+
+export function formatDate(dateString?: string): string {
+  if (!dateString) return 'Not set'
+  const date = new Date(dateString)
+  if (Number.isNaN(date.getTime())) return 'Invalid date'
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(date)
+}
+
+export function formatDateTime(dateString?: string): string {
+  if (!dateString) return 'Not set'
+  const date = new Date(dateString)
+  if (Number.isNaN(date.getTime())) return 'Invalid date'
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
+export function getReminderStatus(reminder: ReminderItem, now = new Date()): ReminderStatus {
+  if (reminder.completed) return 'completed'
+  const due = new Date(reminder.dueAt)
+  if (due.getTime() < now.getTime()) return 'overdue'
+  return 'upcoming'
+}
+
+export function getRelativeDueLabel(dueAt: string, completed: boolean, now = new Date()): string {
+  if (completed) return 'Completed'
+  const due = new Date(dueAt)
+  const diffMs = due.getTime() - now.getTime()
+  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24))
+
+  if (diffMs < 0) {
+    const overdueDays = Math.abs(diffDays)
+    if (overdueDays === 0) return 'Overdue today'
+    return overdueDays === 1 ? 'Overdue by 1 day' : `Overdue by ${overdueDays} days`
+  }
+
+  if (diffDays === 0) return 'Due today'
+  if (diffDays === 1) return 'Due tomorrow'
+  return `In ${diffDays} days`
+}
+
+export interface FileValidationResult {
+  valid: boolean
+  fileType?: DocumentFileType
+  error?: string
+}
+
+export function validateUploadFile(file: File): FileValidationResult {
+  const ext = file.name.split('.').pop()?.toUpperCase()
+  const mimeMapped = ACCEPTED_MIME_TYPES[file.type.toLowerCase()]
+  let detectedType: DocumentFileType | undefined = mimeMapped
+
+  if (!detectedType && (ext === 'PDF' || ext === 'JPG' || ext === 'JPEG' || ext === 'PNG')) {
+    detectedType = ext
+  }
+
+  if (!detectedType) {
+    return {
+      valid: false,
+      error: `Unsupported file type "${file.name}". Please choose a PDF, JPG, JPEG, or PNG file.`,
+    }
+  }
+
+  if (file.size > MAX_UPLOAD_SIZE_BYTES) {
+    return {
+      valid: false,
+      error: `File exceeds the ${MAX_UPLOAD_SIZE_MB} MB limit (${formatBytes(file.size)} selected).`,
+    }
+  }
+
+  if (file.size === 0) {
+    return {
+      valid: false,
+      error: 'The selected file is empty (0 B).',
+    }
+  }
+
+  return { valid: true, fileType: detectedType }
+}
+
+export function createInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'DB'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+}
+
+export function getStorageUsagePercentage(usedBytes: number, quotaBytes: number): number {
+  if (usedBytes <= 0 || quotaBytes <= 0) return 0
+  return Math.min(100, Math.max(1, Math.round((usedBytes / quotaBytes) * 100)))
+}
