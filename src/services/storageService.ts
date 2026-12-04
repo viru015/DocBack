@@ -1,4 +1,5 @@
 import {
+  INITIAL_ACTIVITY_LOGS,
   INITIAL_BACKUPS,
   INITIAL_DOCUMENTS,
   INITIAL_FOLDERS,
@@ -8,15 +9,27 @@ import {
   INITIAL_REMINDERS,
 } from '@/mock/data'
 import type {
+  ActivityLogItem,
   AppNotification,
   BackupRecord,
+  CategoryItem,
   DocumentItem,
   FolderItem,
   NotificationPreferences,
   ReminderItem,
   StudentProfile,
+  TagItem,
   ThemeMode,
 } from '@/types'
+import { CATEGORY_DESCRIPTIONS, DOCUMENT_CATEGORIES } from '@/utils/constants'
+
+const DEFAULT_CATEGORY_ITEMS: CategoryItem[] = DOCUMENT_CATEGORIES.map((name) => ({
+  id: `sys-${name.toLowerCase()}`,
+  name,
+  slug: name.toLowerCase(),
+  description: CATEGORY_DESCRIPTIONS[name],
+  system: true,
+}))
 
 const STORAGE_KEYS = {
   THEME: 'docback_theme_v1',
@@ -24,11 +37,14 @@ const STORAGE_KEYS = {
   SIDEBAR_COLLAPSED: 'docback_sidebar_collapsed_v1',
   DOCUMENTS: 'docback_documents_v1',
   FOLDERS: 'docback_folders_v1',
+  CATEGORIES: 'docback_categories_v1',
+  TAGS: 'docback_tags_v1',
   REMINDERS: 'docback_reminders_v1',
   BACKUPS: 'docback_backups_v1',
   PROFILE: 'docback_profile_v1',
   NOTIFICATION_PREFS: 'docback_notification_prefs_v1',
   NOTIFICATIONS: 'docback_notifications_v1',
+  ACTIVITY_LOGS: 'docback_activity_logs_v1',
 } as const
 
 function safeReadJson<T>(key: string, fallback: T): T {
@@ -96,6 +112,20 @@ export const storageService = {
     safeWriteJson(STORAGE_KEYS.FOLDERS, folders)
   },
 
+  getCategories(): CategoryItem[] {
+    return safeReadJson<CategoryItem[]>(STORAGE_KEYS.CATEGORIES, DEFAULT_CATEGORY_ITEMS)
+  },
+  saveCategories(categories: CategoryItem[]): void {
+    safeWriteJson(STORAGE_KEYS.CATEGORIES, categories)
+  },
+
+  getTags(): TagItem[] {
+    return safeReadJson<TagItem[]>(STORAGE_KEYS.TAGS, [])
+  },
+  saveTags(tags: TagItem[]): void {
+    safeWriteJson(STORAGE_KEYS.TAGS, tags)
+  },
+
   getReminders(): ReminderItem[] {
     return safeReadJson<ReminderItem[]>(STORAGE_KEYS.REMINDERS, INITIAL_REMINDERS)
   },
@@ -132,6 +162,13 @@ export const storageService = {
   },
   saveNotifications(notifications: AppNotification[]): void {
     safeWriteJson(STORAGE_KEYS.NOTIFICATIONS, notifications)
+  },
+
+  getActivityLogs(): ActivityLogItem[] {
+    return safeReadJson<ActivityLogItem[]>(STORAGE_KEYS.ACTIVITY_LOGS, INITIAL_ACTIVITY_LOGS)
+  },
+  saveActivityLogs(logs: ActivityLogItem[]): void {
+    safeWriteJson(STORAGE_KEYS.ACTIVITY_LOGS, logs.slice(0, 50))
   },
 
   resetDemoData(): void {

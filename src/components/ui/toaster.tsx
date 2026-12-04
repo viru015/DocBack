@@ -1,5 +1,5 @@
 import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import { cn } from '@/lib/utils'
 
 export function Toaster() {

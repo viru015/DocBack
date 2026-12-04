@@ -13,12 +13,14 @@ dist/
 dist-ssr/
 *.tsbuildinfo
 .eslintcache
+backend/target/
+backend/.mvn/wrapper/maven-wrapper.jar
 
 # Environment & Secrets
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
+!backend/.env.example
 *.pem
 *.key
 *.crt

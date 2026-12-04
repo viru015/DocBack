@@ -1,0 +1,29 @@
+server:
+  forward-headers-strategy: framework
+  shutdown: graceful
+  tomcat:
+    max-swallow-size: 48MB
+    threads:
+      max: ${TOMCAT_MAX_THREADS:20}
+      min-spare: ${TOMCAT_MIN_SPARE_THREADS:2}
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:100}
+    accept-count: 50
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  datasource:
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:4}
+      minimum-idle: ${DB_POOL_MIN_IDLE:1}
+      connection-timeout: 15000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+  jpa:
+    show-sql: false
+
+logging:
+  level:
+    root: INFO
+    com.docback: INFO
+    org.springframework.security: WARN

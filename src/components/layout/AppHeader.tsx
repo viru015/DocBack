@@ -21,7 +21,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import { formatDate } from '@/utils/formatters'
 
 interface AppHeaderProps {

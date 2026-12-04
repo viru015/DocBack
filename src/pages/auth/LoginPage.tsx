@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 
 const loginSchema = z.object({
   email: z.string().email('Please enter a valid student or personal email address.'),
@@ -20,9 +20,12 @@ type LoginFormValues = z.infer<typeof loginSchema>
 
 export function LoginPage() {
   const navigate = useNavigate()
-  const { loginDemo } = useAppState()
+  const { dataMode, loginDemo, loginApi } = useAppState()
+  const isApiMode = dataMode === 'api'
+
   const [showPassword, setShowPassword] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [googleNotice, setGoogleNotice] = useState<string | null>(null)
 
   const {
@@ -31,14 +34,32 @@ export function LoginPage() {
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: {
-      email: 'aarav.mehta@northbridge.edu',
-      password: 'Password123',
-    },
+    defaultValues: isApiMode
+      ? { email: '', password: '' }
+      : {
+          email: 'aarav.mehta@northbridge.edu',
+          password: 'Password123',
+        },
   })
 
-  const onSubmit = (values: LoginFormValues) => {
+  const onSubmit = async (values: LoginFormValues) => {
     setGoogleNotice(null)
+    setErrorMessage(null)
+
+    if (isApiMode) {
+      try {
+        setStatusMessage('Signing in via Supabase Authentication...')
+        await loginApi(values.email, values.password)
+        navigate('/dashboard')
+      } catch (err) {
+        setStatusMessage(null)
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to sign in. Please check your credentials.',
+        )
+      }
+      return
+    }
+
     setStatusMessage('Validated credentials in demo mode. Redirecting to dashboard...')
     loginDemo(values.email)
     window.setTimeout(() => {
@@ -48,7 +69,9 @@ export function LoginPage() {
 
   const handleGooglePlaceholder = () => {
     setGoogleNotice(
-      'Google Sign-In is a visual integration placeholder in Phase 1. Real OAuth will connect in Phase 2.',
+      isApiMode
+        ? 'Google OAuth sign-in is not yet enabled on this deployment. Use email and password sign-in above.'
+        : 'Google Sign-In is a visual integration placeholder in Demo Mode.',
     )
   }
 
@@ -62,6 +85,13 @@ export function LoginPage() {
           <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-500">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{statusMessage}</span>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMessage}</span>
           </div>
         )}
 
@@ -125,7 +155,11 @@ export function LoginPage() {
 
         <Button type="submit" className="w-full" disabled={isSubmitting}>
           <LogIn className="h-4 w-4" />
-          Sign In (Demo Mode)
+          {isSubmitting
+            ? 'Signing in...'
+            : isApiMode
+              ? 'Sign In'
+              : 'Sign In (Demo Mode)'}
         </Button>
 
         <div className="relative py-1">

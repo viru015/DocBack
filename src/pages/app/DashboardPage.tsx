@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  Activity,
   ArchiveRestore,
   ArrowRight,
   BellRing,
   Files,
   FolderKanban,
   FolderPlus,
+  Tags,
   Upload,
 } from 'lucide-react'
 import { CategoryBadge } from '@/components/common/CategoryBadge'
@@ -27,8 +29,10 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAppState } from '@/context/AppStateContext'
-import { formatBytes, formatDate, getReminderStatus } from '@/utils/formatters'
+import { Progress } from '@/components/ui/progress'
+import { useAppState } from '@/hooks/useAppState'
+import { DOCUMENT_CATEGORIES } from '@/utils/constants'
+import { formatBytes, formatDate, formatDateTime, getReminderStatus } from '@/utils/formatters'
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -36,12 +40,30 @@ export function DashboardPage() {
     profile,
     documents,
     folders,
+    categories,
     reminders,
     backups,
+    activityLogs,
     createFolder,
     toggleReminderCompleted,
     deleteReminder,
   } = useAppState()
+
+  const categoryBreakdown = useMemo(() => {
+    const totalDocs = documents.length || 1
+    const categoryNames =
+      categories.length > 0 ? categories.map((c) => c.name) : DOCUMENT_CATEGORIES
+    return categoryNames.map((category) => {
+      const items = documents.filter((d) => d.category === category)
+      const bytes = items.reduce((sum, d) => sum + d.fileSizeBytes, 0)
+      return {
+        category,
+        count: items.length,
+        bytes,
+        pct: Math.round((items.length / totalDocs) * 100),
+      }
+    })
+  }, [categories, documents])
 
   const [createFolderOpen, setCreateFolderOpen] = useState(false)
   const [newFolderName, setNewFolderName] = useState('')
@@ -152,6 +174,7 @@ export function DashboardPage() {
         />
         <StorageUsageCard
           usedBytes={usedStorageBytes}
+          quotaBytes={profile.storageQuotaBytes}
           documentCount={documents.length}
           compact
         />
@@ -274,6 +297,78 @@ export function DashboardPage() {
             </CardContent>
           </Card>
         </div>
+      </div>
+
+      {/* Category Breakdown & Recent Activity */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <Tags className="h-4 w-4 text-primary" />
+                Category Breakdown
+              </CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Document distribution across your 6 student categories
+              </p>
+            </div>
+            <Button asChild variant="ghost" size="sm">
+              <Link to="/categories">
+                Categories
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {categoryBreakdown.map((item) => (
+              <Link
+                key={item.category}
+                to={`/documents?category=${encodeURIComponent(item.category)}`}
+                className="block rounded-lg border border-border/70 p-3 transition-colors hover:bg-secondary/50"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                  <span className="font-medium text-foreground">{item.category}</span>
+                  <span className="text-muted-foreground">
+                    {item.count} {item.count === 1 ? 'file' : 'files'} · {formatBytes(item.bytes)}
+                  </span>
+                </div>
+                <Progress value={item.count === 0 ? 0 : item.pct} className="h-1.5" />
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-6">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-accent" />
+              Recent Activity
+            </CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Latest document, folder, reminder, and snapshot events
+            </p>
+          </CardHeader>
+          <CardContent>
+            {activityLogs.length === 0 ? (
+              <EmptyState
+                icon={Activity}
+                title="No activity recorded yet"
+                description="Actions like uploading documents or creating folders will appear here."
+              />
+            ) : (
+              <div className="divide-y divide-border">
+                {activityLogs.slice(0, 6).map((log) => (
+                  <div key={log.id} className="py-3 first:pt-0 last:pb-0 space-y-0.5">
+                    <p className="text-sm text-foreground">{log.summary}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {log.action} · {formatDateTime(log.timestamp)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       {/* Quick Create Folder Dialog */}

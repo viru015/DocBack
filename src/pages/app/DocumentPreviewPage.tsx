@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -14,6 +14,8 @@ import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { DocumentPreview } from '@/components/common/DocumentPreview'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
+import { TagBadge } from '@/components/common/TagBadge'
+import { TagSelector } from '@/components/common/TagSelector'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -35,7 +37,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import type { DocumentCategory } from '@/types'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
 import { formatBytes, formatDate } from '@/utils/formatters'
@@ -44,12 +46,29 @@ export function DocumentPreviewPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const {
+    dataMode,
     documents,
     folders,
+    categories,
+    tags,
     updateDocument,
+    setDocumentTags,
     deleteDocument,
     simulateDownloadDocument,
+    getDocumentSignedUrl,
   } = useAppState()
+  const isApiMode = dataMode === 'api'
+
+  const [remotePreviewUrl, setRemotePreviewUrl] = useState<string | null>(null)
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false)
+
+  const categoryNames = useMemo(
+    () =>
+      categories.length > 0
+        ? categories.map((c) => c.name as DocumentCategory)
+        : DOCUMENT_CATEGORIES,
+    [categories],
+  )
 
   const currentIndex = documents.findIndex((d) => d.id === id)
   const document = currentIndex >= 0 ? documents[currentIndex] : undefined
@@ -74,6 +93,31 @@ export function DocumentPreviewPage() {
   const [editIssueDate, setEditIssueDate] = useState('')
   const [editExpiryDate, setEditExpiryDate] = useState('')
   const [editDescription, setEditDescription] = useState('')
+  const [editTagIds, setEditTagIds] = useState<string[]>([])
+
+  const documentId = document?.id
+  const hasLocalPreview = Boolean(document?.localPreviewUrl)
+
+  useEffect(() => {
+    if (!isApiMode || !documentId || hasLocalPreview) {
+      return
+    }
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      if (cancelled) return
+      setIsLoadingPreview(true)
+      setRemotePreviewUrl(null)
+      void getDocumentSignedUrl(documentId).then((url) => {
+        if (cancelled) return
+        setRemotePreviewUrl(url)
+        setIsLoadingPreview(false)
+      })
+    }, 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [documentId, getDocumentSignedUrl, hasLocalPreview, isApiMode])
 
   if (!document) {
     return (
@@ -97,12 +141,19 @@ export function DocumentPreviewPage() {
     setEditIssueDate(document.issueDate || '')
     setEditExpiryDate(document.expiryDate || '')
     setEditDescription(document.description || '')
+    setEditTagIds((document.tags ?? []).map((t) => t.id))
     setEditOpen(true)
   }
 
-  const handleSaveEdit = () => {
+  const toggleEditTag = (tagId: string) => {
+    setEditTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((idItem) => idItem !== tagId) : [...prev, tagId],
+    )
+  }
+
+  const handleSaveEdit = async () => {
     if (!editTitle.trim()) return
-    updateDocument(document.id, {
+    await updateDocument(document.id, {
       title: editTitle,
       category: editCategory,
       folderId: editFolderId === 'none' ? null : editFolderId,
@@ -110,6 +161,11 @@ export function DocumentPreviewPage() {
       expiryDate: editExpiryDate || undefined,
       description: editDescription || undefined,
     })
+    const currentIds = (document.tags ?? []).map((t) => t.id).sort().join(',')
+    const nextIds = [...editTagIds].sort().join(',')
+    if (currentIds !== nextIds) {
+      await setDocumentTags(document.id, editTagIds)
+    }
     setEditOpen(false)
   }
 
@@ -163,6 +219,18 @@ export function DocumentPreviewPage() {
               {document.expiryDate ? formatDate(document.expiryDate) : 'No expiry date'}
             </dd>
           </div>
+          <div className="col-span-2">
+            <dt className="text-xs text-muted-foreground">Tags</dt>
+            <dd className="mt-1 flex flex-wrap gap-1.5">
+              {document.tags && document.tags.length > 0 ? (
+                document.tags.map((tag) => (
+                  <TagBadge key={tag.id} name={tag.name} color={tag.color} showIcon />
+                ))
+              ) : (
+                <span className="text-xs text-muted-foreground">No tags assigned</span>
+              )}
+            </dd>
+          </div>
         </dl>
 
         {document.description && (
@@ -178,10 +246,10 @@ export function DocumentPreviewPage() {
           </Button>
           <Button
             type="button"
-            onClick={() => simulateDownloadDocument(document)}
+            onClick={() => void simulateDownloadDocument(document)}
           >
             <Download className="h-4 w-4" />
-            Download (Mock)
+            {isApiMode ? 'Download File' : 'Download (Mock)'}
           </Button>
           <Button
             type="button"
@@ -238,7 +306,11 @@ export function DocumentPreviewPage() {
       {/* Desktop split-screen layout */}
       <div className="hidden lg:grid lg:grid-cols-12 lg:gap-6">
         <div className="lg:col-span-8">
-          <DocumentPreview document={document} />
+          <DocumentPreview
+            document={document}
+            previewUrl={remotePreviewUrl}
+            isLoadingPreview={isLoadingPreview}
+          />
         </div>
         <div className="lg:col-span-4">{detailsPanel}</div>
       </div>
@@ -251,7 +323,11 @@ export function DocumentPreviewPage() {
             <TabsTrigger value="details">Document Details</TabsTrigger>
           </TabsList>
           <TabsContent value="preview">
-            <DocumentPreview document={document} />
+            <DocumentPreview
+              document={document}
+              previewUrl={remotePreviewUrl}
+              isLoadingPreview={isLoadingPreview}
+            />
           </TabsContent>
           <TabsContent value="details">{detailsPanel}</TabsContent>
         </Tabs>
@@ -288,7 +364,7 @@ export function DocumentPreviewPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {DOCUMENT_CATEGORIES.map((cat) => (
+                    {categoryNames.map((cat) => (
                       <SelectItem key={cat} value={cat}>
                         {cat}
                       </SelectItem>
@@ -343,13 +419,18 @@ export function DocumentPreviewPage() {
                 onChange={(e) => setEditDescription(e.target.value)}
               />
             </div>
+
+            <div className="space-y-1.5">
+              <Label>Tags</Label>
+              <TagSelector tags={tags} selectedTagIds={editTagIds} onToggle={toggleEditTag} />
+            </div>
           </div>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
               Cancel
             </Button>
-            <Button type="button" disabled={!editTitle.trim()} onClick={handleSaveEdit}>
+            <Button type="button" disabled={!editTitle.trim()} onClick={() => void handleSaveEdit()}>
               Save Changes
             </Button>
           </DialogFooter>

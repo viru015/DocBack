@@ -1,0 +1,65 @@
+# Render Blueprint for DocBack Backend (Java 21 Spring Boot Free-Tier Docker Web Service)
+# Designed for Render Free (512 MB RAM) + Vercel Hobby + Supabase Free (₹0/month).
+# Configure secret env vars in the Render Dashboard before first deploy; never commit secrets.
+
+services:
+  - type: web
+    name: docback-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free # 512 MB RAM, shared CPU, sleeps after 15 min idle (₹0/month)
+    region: singapore # Closest Render region to hosted Supabase ap-northeast-1 (Tokyo)
+    healthCheckPath: /api/health/ready
+    autoDeploy: false
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: DB_URL
+        sync: false # jdbc:postgresql://aws-1-ap-northeast-1.pooler.supabase.com:5432/postgres?sslmode=require
+      - key: DB_USER
+        sync: false # postgres.<supabase-project-ref>
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_POOL_MAX
+        value: "4"
+      - key: DB_POOL_MIN_IDLE
+        value: "1"
+      - key: TOMCAT_MAX_THREADS
+        value: "20"
+      - key: TOMCAT_MIN_SPARE_THREADS
+        value: "2"
+      - key: TOMCAT_MAX_CONNECTIONS
+        value: "100"
+      - key: DOCBACK_CORS_ORIGINS
+        sync: false # https://your-frontend.vercel.app
+      - key: SUPABASE_URL
+        sync: false # https://<supabase-project-ref>.supabase.co
+      - key: SUPABASE_JWT_ISSUER
+        sync: false # https://<supabase-project-ref>.supabase.co/auth/v1
+      - key: SUPABASE_JWKS_URI
+        sync: false # https://<supabase-project-ref>.supabase.co/auth/v1/.well-known/jwks.json
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_DOCUMENTS_BUCKET
+        value: documents
+      - key: SUPABASE_BACKUPS_BUCKET
+        value: backups
+      - key: SUPABASE_SIGNED_URL_EXPIRY_SECONDS
+        value: "120"
+      - key: DOCBACK_MAX_UPLOAD_BYTES
+        value: "10485760"
+      - key: DOCBACK_MAX_BACKUP_UPLOAD_BYTES
+        value: "47185920"
+      - key: DOCBACK_MAX_BACKUP_UNCOMPRESSED_BYTES
+        value: "62914560"
+      - key: DOCBACK_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: DOCBACK_RATE_LIMIT_FILE_RPM
+        value: "20"
+      - key: DOCBACK_RATE_LIMIT_GENERAL_RPM
+        value: "90"
+      - key: DOCBACK_CLAMAV_ENABLED
+        value: "false"

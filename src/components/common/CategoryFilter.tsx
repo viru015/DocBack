@@ -6,10 +6,19 @@ interface CategoryFilterProps {
   selected: DocumentCategory | 'All'
   onSelect: (category: DocumentCategory | 'All') => void
   counts?: Partial<Record<DocumentCategory | 'All', number>>
+  categories?: DocumentCategory[]
 }
 
-export function CategoryFilter({ selected, onSelect, counts }: CategoryFilterProps) {
-  const items: Array<DocumentCategory | 'All'> = ['All', ...DOCUMENT_CATEGORIES]
+export function CategoryFilter({
+  selected,
+  onSelect,
+  counts,
+  categories,
+}: CategoryFilterProps) {
+  const items: Array<DocumentCategory | 'All'> = [
+    'All',
+    ...(categories && categories.length > 0 ? categories : DOCUMENT_CATEGORIES),
+  ]
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by category">

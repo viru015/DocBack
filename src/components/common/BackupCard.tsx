@@ -1,4 +1,4 @@
-import { Archive, Download, RotateCcw } from 'lucide-react'
+import { Archive, CheckCircle2, Download, RotateCcw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -7,11 +7,31 @@ import { formatBytes, formatDateTime } from '@/utils/formatters'
 
 interface BackupCardProps {
   backup: BackupRecord
+  isApiMode?: boolean
   onDownload: (backup: BackupRecord) => void
+  onValidate?: (backup: BackupRecord) => void
   onRestore: (backup: BackupRecord) => void
 }
 
-export function BackupCard({ backup, onDownload, onRestore }: BackupCardProps) {
+export function BackupCard({
+  backup,
+  isApiMode = false,
+  onDownload,
+  onValidate,
+  onRestore,
+}: BackupCardProps) {
+  const isPositiveStatus =
+    backup.status === 'completed' ||
+    backup.status === 'restored' ||
+    backup.status === 'Completed (Simulated)' ||
+    backup.status === 'Validated (Ready)'
+  const isFailed = backup.status === 'failed'
+  const isActionDisabled =
+    isApiMode &&
+    backup.status !== 'completed' &&
+    backup.status !== 'restored' &&
+    backup.status !== 'Validated (Ready)'
+
   return (
     <Card>
       <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -23,7 +43,7 @@ export function BackupCard({ backup, onDownload, onRestore }: BackupCardProps) {
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="truncate text-sm font-semibold text-foreground">{backup.name}</h3>
               <Badge
-                variant={backup.status === 'Restored (Simulated)' ? 'warning' : 'accent'}
+                variant={isFailed ? 'destructive' : isPositiveStatus ? 'accent' : 'warning'}
                 className="text-[11px]"
               >
                 {backup.status}
@@ -33,6 +53,9 @@ export function BackupCard({ backup, onDownload, onRestore }: BackupCardProps) {
               Created {formatDateTime(backup.createdAt)} · {backup.documentCount} documents ·{' '}
               {backup.folderCount} folders · {formatBytes(backup.totalSizeBytes)}
             </p>
+            {backup.errorMessage && (
+              <p className="text-xs text-destructive">{backup.errorMessage}</p>
+            )}
           </div>
         </div>
 
@@ -41,15 +64,29 @@ export function BackupCard({ backup, onDownload, onRestore }: BackupCardProps) {
             type="button"
             variant="outline"
             size="sm"
+            disabled={isActionDisabled}
             onClick={() => onDownload(backup)}
           >
             <Download className="h-4 w-4" />
-            Download (Demo)
+            {isApiMode ? 'Download ZIP' : 'Download (Demo)'}
           </Button>
+          {isApiMode && onValidate && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isActionDisabled}
+              onClick={() => onValidate(backup)}
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Validate
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"
             size="sm"
+            disabled={isActionDisabled}
             onClick={() => onRestore(backup)}
           >
             <RotateCcw className="h-4 w-4" />

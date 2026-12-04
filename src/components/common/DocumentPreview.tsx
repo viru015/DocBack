@@ -18,9 +18,15 @@ import { cn } from '@/lib/utils'
 
 interface DocumentPreviewProps {
   document: DocumentItem
+  previewUrl?: string | null
+  isLoadingPreview?: boolean
 }
 
-export function DocumentPreview({ document }: DocumentPreviewProps) {
+export function DocumentPreview({
+  document,
+  previewUrl,
+  isLoadingPreview = false,
+}: DocumentPreviewProps) {
   const [zoom, setZoom] = useState(100)
   const [page, setPage] = useState(1)
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -28,6 +34,7 @@ export function DocumentPreview({ document }: DocumentPreviewProps) {
   const isPdf = document.fileType === 'PDF'
   const totalPages = isPdf ? document.pages ?? 1 : 1
   const summary = document.mockPreviewSummary
+  const resolvedPreviewUrl = previewUrl || document.localPreviewUrl || null
 
   const zoomIn = () => setZoom((prev) => Math.min(160, prev + 15))
   const zoomOut = () => setZoom((prev) => Math.max(70, prev - 15))
@@ -119,17 +126,21 @@ export function DocumentPreview({ document }: DocumentPreviewProps) {
           style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'center center' }}
           className="transition-transform duration-150 w-full max-w-[580px]"
         >
-          {document.localPreviewUrl && !isPdf ? (
+          {isLoadingPreview ? (
+            <div className="flex h-[420px] items-center justify-center rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground shadow-md">
+              Loading secure file preview...
+            </div>
+          ) : resolvedPreviewUrl && !isPdf ? (
             <div className="overflow-hidden rounded-xl border border-border bg-card shadow-md">
               <img
-                src={document.localPreviewUrl}
+                src={resolvedPreviewUrl}
                 alt={document.title}
                 className="mx-auto max-h-[460px] w-auto object-contain"
               />
             </div>
-          ) : document.localPreviewUrl && isPdf ? (
+          ) : resolvedPreviewUrl && isPdf ? (
             <iframe
-              src={document.localPreviewUrl}
+              src={resolvedPreviewUrl}
               title={document.title}
               className="h-[480px] w-full rounded-xl border border-border bg-white shadow-md"
             />

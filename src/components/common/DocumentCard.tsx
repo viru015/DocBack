@@ -3,6 +3,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { CategoryBadge } from './CategoryBadge'
 import { DocumentActionsMenu } from './DocumentActionsMenu'
+import { TagBadge } from './TagBadge'
 import type { DocumentItem } from '@/types'
 import { formatBytes, formatDate } from '@/utils/formatters'
 
@@ -77,6 +78,14 @@ export function DocumentCard({
           {document.expiryDate && (
             <Badge variant="outline" className="text-[11px] text-amber-500 border-amber-500/30">
               Exp {formatDate(document.expiryDate)}
+            </Badge>
+          )}
+          {document.tags?.slice(0, 3).map((tag) => (
+            <TagBadge key={tag.id} name={tag.name} color={tag.color} showIcon />
+          ))}
+          {document.tags && document.tags.length > 3 && (
+            <Badge variant="secondary" className="text-[11px]">
+              +{document.tags.length - 3}
             </Badge>
           )}
         </div>

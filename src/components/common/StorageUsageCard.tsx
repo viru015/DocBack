@@ -46,7 +46,8 @@ export function StorageUsageCard({
           indicatorClassName={percentage > 85 ? 'bg-amber-500' : 'bg-accent'}
         />
         <p className="text-xs text-muted-foreground">
-          {documentCount} {documentCount === 1 ? 'document' : 'documents'} indexed in local demo storage
+          {documentCount} {documentCount === 1 ? 'document' : 'documents'} indexed in your student
+          vault
         </p>
       </CardContent>
     </Card>

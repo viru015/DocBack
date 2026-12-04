@@ -37,7 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import { useDebounce } from '@/hooks/useDebounce'
 import type { DocumentCategory, DocumentItem, SortOption } from '@/types'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
@@ -48,6 +48,8 @@ export function MyDocumentsPage() {
   const {
     documents,
     folders,
+    categories,
+    tags,
     globalSearch,
     setGlobalSearch,
     renameDocument,
@@ -56,19 +58,29 @@ export function MyDocumentsPage() {
     simulateDownloadDocument,
   } = useAppState()
 
+  const categoryNames = useMemo(
+    () =>
+      categories.length > 0
+        ? categories.map((c) => c.name as DocumentCategory)
+        : DOCUMENT_CATEGORIES,
+    [categories],
+  )
+
   const initialCategory = searchParams.get('category')
   const validInitialCategory: DocumentCategory | 'All' =
-    initialCategory && DOCUMENT_CATEGORIES.includes(initialCategory as DocumentCategory)
+    initialCategory && categoryNames.includes(initialCategory as DocumentCategory)
       ? (initialCategory as DocumentCategory)
       : 'All'
 
   const initialFolder = searchParams.get('folder') || 'all'
+  const initialTag = searchParams.get('tag') || 'all'
 
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [selectedCategory, setSelectedCategory] = useState<DocumentCategory | 'All'>(
     validInitialCategory,
   )
   const [selectedFolder, setSelectedFolder] = useState<string>(initialFolder)
+  const [selectedTagId, setSelectedTagId] = useState<string>(initialTag)
   const [sortBy, setSortBy] = useState<SortOption>({ field: 'date', direction: 'desc' })
   const [localSearch, setLocalSearch] = useState(globalSearch)
 
@@ -94,11 +106,11 @@ export function MyDocumentsPage() {
     const counts: Partial<Record<DocumentCategory | 'All', number>> = {
       All: documents.length,
     }
-    DOCUMENT_CATEGORIES.forEach((cat) => {
+    categoryNames.forEach((cat) => {
       counts[cat] = documents.filter((d) => d.category === cat).length
     })
     return counts
-  }, [documents])
+  }, [categoryNames, documents])
 
   const filteredDocuments = useMemo(() => {
     return documents
@@ -112,10 +124,14 @@ export function MyDocumentsPage() {
         ) {
           return false
         }
+        if (selectedTagId !== 'all' && !doc.tags?.some((t) => t.id === selectedTagId)) {
+          return false
+        }
         if (effectiveQuery) {
           const folderName = doc.folderId ? folderMap[doc.folderId] ?? '' : ''
+          const tagNames = (doc.tags ?? []).map((t) => t.name).join(' ')
           const hay =
-            `${doc.title} ${doc.fileName} ${doc.category} ${folderName}`.toLowerCase()
+            `${doc.title} ${doc.fileName} ${doc.category} ${folderName} ${tagNames}`.toLowerCase()
           if (!hay.includes(effectiveQuery)) return false
         }
         return true
@@ -132,7 +148,7 @@ export function MyDocumentsPage() {
           (new Date(a.uploadDate).getTime() - new Date(b.uploadDate).getTime()) * dir
         )
       })
-  }, [documents, selectedCategory, selectedFolder, effectiveQuery, folderMap, sortBy])
+  }, [documents, selectedCategory, selectedFolder, selectedTagId, effectiveQuery, folderMap, sortBy])
 
   const handleCategoryChange = (cat: DocumentCategory | 'All') => {
     setSelectedCategory(cat)
@@ -150,6 +166,14 @@ export function MyDocumentsPage() {
     setSearchParams(next, { replace: true })
   }
 
+  const handleTagChange = (tagValue: string) => {
+    setSelectedTagId(tagValue)
+    const next = new URLSearchParams(searchParams)
+    if (tagValue === 'all') next.delete('tag')
+    else next.set('tag', tagValue)
+    setSearchParams(next, { replace: true })
+  }
+
   const handleSimulatedRefresh = () => {
     setSimulatedError(null)
     setIsLoading(true)
@@ -164,6 +188,11 @@ export function MyDocumentsPage() {
       : selectedFolder === 'unfiled'
         ? 'Unfiled'
         : folderMap[selectedFolder] || 'Folder'
+
+  const activeTagLabel =
+    selectedTagId === 'all'
+      ? null
+      : tags.find((t) => t.id === selectedTagId)?.name || 'Tag'
 
   return (
     <div className="space-y-6">
@@ -184,6 +213,7 @@ export function MyDocumentsPage() {
               onClick={() => {
                 handleCategoryChange('All')
                 handleFolderChange('all')
+                handleTagChange('all')
               }}
               className="hover:text-foreground cursor-pointer"
             >
@@ -199,6 +229,12 @@ export function MyDocumentsPage() {
               <>
                 <ChevronRight className="h-3.5 w-3.5" />
                 <span className="font-medium text-primary">{selectedCategory}</span>
+              </>
+            )}
+            {activeTagLabel && (
+              <>
+                <ChevronRight className="h-3.5 w-3.5" />
+                <span className="font-medium text-primary">#{activeTagLabel}</span>
               </>
             )}
           </nav>
@@ -251,6 +287,21 @@ export function MyDocumentsPage() {
                   {folders.map((folder) => (
                     <SelectItem key={folder.id} value={folder.id}>
                       {folder.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              {/* Tag filter */}
+              <Select value={selectedTagId} onValueChange={handleTagChange}>
+                <SelectTrigger className="w-[165px]" aria-label="Filter by tag">
+                  <SelectValue placeholder="All Tags" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Tags</SelectItem>
+                  {tags.map((tag) => (
+                    <SelectItem key={tag.id} value={tag.id}>
+                      {tag.name}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -317,6 +368,7 @@ export function MyDocumentsPage() {
             selected={selectedCategory}
             onSelect={handleCategoryChange}
             counts={categoryCounts}
+            categories={categoryNames}
           />
         </CardContent>
       </Card>
@@ -354,6 +406,7 @@ export function MyDocumentsPage() {
             <>
               {(selectedCategory !== 'All' ||
                 selectedFolder !== 'all' ||
+                selectedTagId !== 'all' ||
                 localSearch.trim() !== '') && (
                 <Button
                   type="button"
@@ -363,6 +416,7 @@ export function MyDocumentsPage() {
                     setGlobalSearch('')
                     handleCategoryChange('All')
                     handleFolderChange('all')
+                    handleTagChange('all')
                   }}
                 >
                   Clear filters

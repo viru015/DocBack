@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { ArrowLeft, CheckCircle2, Info, UploadCloud } from 'lucide-react'
 import { PageHeader } from '@/components/common/PageHeader'
-import { UploadDropzone } from '@/components/common/UploadDropzone'
+import { TagSelector } from '@/components/common/TagSelector'
+import { UploadDropzone, type QueuedUploadItem } from '@/components/common/UploadDropzone'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -19,22 +20,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import type { DocumentCategory, DocumentFileType } from '@/types'
 import { DOCUMENT_CATEGORIES, MAX_UPLOAD_SIZE_MB } from '@/utils/constants'
-import { validateUploadFile } from '@/utils/formatters'
+import { resolveUniqueFileName, validateUploadFile } from '@/utils/formatters'
 
 const uploadSchema = z
   .object({
     title: z.string().min(2, 'Please provide a document title (at least 2 characters).'),
-    category: z.enum([
-      'Academic',
-      'Identity',
-      'Certificates',
-      'Career',
-      'Financial',
-      'Others',
-    ]),
+    category: z.string().min(1, 'Please select a category.'),
     folderId: z.string(),
     issueDate: z.string().optional(),
     expiryDate: z.string().optional(),
@@ -56,22 +50,40 @@ const uploadSchema = z
 type UploadFormValues = z.infer<typeof uploadSchema>
 
 interface PendingUploadJob {
-  file: File
-  fileType: DocumentFileType
+  items: { file: File; fileType: DocumentFileType; resolvedName: string }[]
   values: UploadFormValues
+  tagIds: string[]
 }
 
 export function UploadDocumentPage() {
   const navigate = useNavigate()
-  const { folders, addDocument } = useAppState()
+  const { dataMode, documents, folders, categories, tags, addDocument } = useAppState()
+  const isApiMode = dataMode === 'api'
 
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const categoryNames = useMemo(
+    () =>
+      categories.length > 0
+        ? categories.map((c) => c.name)
+        : DOCUMENT_CATEGORIES,
+    [categories],
+  )
+
+  const [rawFiles, setRawFiles] = useState<File[]>([])
   const [fileError, setFileError] = useState<string | null>(null)
   const [pendingJob, setPendingJob] = useState<PendingUploadJob | null>(null)
+  const [isApiUploading, setIsApiUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
-  const [uploadedDocId, setUploadedDocId] = useState<string | null>(null)
+  const [uploadedDocIds, setUploadedDocIds] = useState<string[]>([])
+  const [selectedFolderId, setSelectedFolderId] = useState<string>(folders[0]?.id ?? 'none')
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
 
-  const isUploading = pendingJob !== null
+  const toggleTag = (tagId: string) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((item) => item !== tagId) : [...prev, tagId],
+    )
+  }
+
+  const isUploading = pendingJob !== null || isApiUploading
 
   const {
     register,
@@ -84,7 +96,7 @@ export function UploadDocumentPage() {
     resolver: zodResolver(uploadSchema),
     defaultValues: {
       title: '',
-      category: 'Academic',
+      category: categoryNames[0] ?? 'Academic',
       folderId: folders[0]?.id ?? 'none',
       issueDate: '',
       expiryDate: '',
@@ -92,46 +104,82 @@ export function UploadDocumentPage() {
     },
   })
 
+  // Compute duplicate-safe names against existing docs in the target folder + already-queued files
+  const queuedItems = useMemo<QueuedUploadItem[]>(() => {
+    const targetFolder = selectedFolderId === 'none' ? null : selectedFolderId
+    const existingNames = documents
+      .filter((d) => d.folderId === targetFolder)
+      .map((d) => d.fileName)
+
+    const usedNames = [...existingNames]
+    return rawFiles.map((file) => {
+      const { fileName, isDuplicate } = resolveUniqueFileName(file.name, usedNames)
+      usedNames.push(fileName)
+      return { file, resolvedName: fileName, isDuplicate }
+    })
+  }, [rawFiles, documents, selectedFolderId])
+
   useEffect(() => {
-    if (!pendingJob) return
+    if (!pendingJob || isApiMode) return
 
     const interval = window.setInterval(() => {
       setUploadProgress((prev) => {
-        const next = Math.min(100, prev + 22)
+        const next = Math.min(100, prev + 25)
         if (next >= 100) {
           window.clearInterval(interval)
-          const previewUrl = URL.createObjectURL(pendingJob.file)
-          const created = addDocument({
-            title: pendingJob.values.title,
-            fileName: pendingJob.file.name,
-            fileType: pendingJob.fileType,
-            fileSizeBytes: pendingJob.file.size,
-            category: pendingJob.values.category as DocumentCategory,
-            folderId:
-              pendingJob.values.folderId === 'none' ? null : pendingJob.values.folderId,
-            issueDate: pendingJob.values.issueDate || undefined,
-            expiryDate: pendingJob.values.expiryDate || undefined,
-            description: pendingJob.values.description || undefined,
-            localPreviewUrl: previewUrl,
-          })
+          const jobs = pendingJob
           setPendingJob(null)
-          setUploadedDocId(created.id)
-          setSelectedFile(null)
-          reset()
+
+          void (async () => {
+            const createdIds: string[] = []
+            const multi = jobs.items.length > 1
+            for (const item of jobs.items) {
+              const previewUrl = URL.createObjectURL(item.file)
+              const strippedName = item.resolvedName
+                .replace(/\.[^/.]+$/, '')
+                .replace(/[_-]+/g, ' ')
+              const created = await addDocument({
+                title: multi ? strippedName : jobs.values.title,
+                fileName: item.resolvedName,
+                fileType: item.fileType,
+                fileSizeBytes: item.file.size,
+                category: jobs.values.category as DocumentCategory,
+                folderId: jobs.values.folderId === 'none' ? null : jobs.values.folderId,
+                issueDate: jobs.values.issueDate || undefined,
+                expiryDate: jobs.values.expiryDate || undefined,
+                description: jobs.values.description || undefined,
+                tagIds: jobs.tagIds,
+                localPreviewUrl: previewUrl,
+              })
+              createdIds.push(created.id)
+            }
+            setUploadedDocIds(createdIds)
+            setRawFiles([])
+            setSelectedTagIds([])
+            reset()
+            setSelectedFolderId(folders[0]?.id ?? 'none')
+          })()
         }
         return next
       })
     }, 180)
 
     return () => window.clearInterval(interval)
-  }, [pendingJob, addDocument, reset])
+  }, [pendingJob, isApiMode, addDocument, folders, reset])
 
-  const handleFileSelected = (file: File) => {
-    setSelectedFile(file)
+  const handleFilesSelected = (files: File[]) => {
     setFileError(null)
-    setUploadedDocId(null)
-    const strippedTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ')
-    setValue('title', strippedTitle, { shouldValidate: true })
+    setUploadedDocIds([])
+    setRawFiles((prev) => {
+      const merged = [...prev, ...files]
+      if (prev.length === 0 && merged.length >= 1) {
+        const strippedTitle = merged[0].name
+          .replace(/\.[^/.]+$/, '')
+          .replace(/[_-]+/g, ' ')
+        setValue('title', strippedTitle, { shouldValidate: true })
+      }
+      return merged
+    })
   }
 
   const handleCancelUpload = () => {
@@ -139,28 +187,85 @@ export function UploadDocumentPage() {
     setUploadProgress(0)
   }
 
-  const handleRemoveFile = () => {
+  const handleRemoveFile = (index: number) => {
     handleCancelUpload()
-    setSelectedFile(null)
+    setRawFiles((prev) => prev.filter((_, i) => i !== index))
     setFileError(null)
   }
 
-  const onSubmit = (values: UploadFormValues) => {
-    if (!selectedFile) {
+  const onSubmit = async (values: UploadFormValues) => {
+    if (queuedItems.length === 0) {
       setFileError('Please select a PDF, JPG, JPEG, or PNG file before uploading.')
       return
     }
-    const validation = validateUploadFile(selectedFile)
-    if (!validation.valid || !validation.fileType) {
-      setFileError(validation.error || 'Unsupported file selected.')
+
+    const validated: { file: File; fileType: DocumentFileType; resolvedName: string }[] = []
+    for (const item of queuedItems) {
+      const validation = validateUploadFile(item.file)
+      if (!validation.valid || !validation.fileType) {
+        setFileError(validation.error || `Unsupported file selected: ${item.file.name}`)
+        return
+      }
+      validated.push({
+        file: item.file,
+        fileType: validation.fileType,
+        resolvedName: item.resolvedName,
+      })
+    }
+
+    if (isApiMode) {
+      setFileError(null)
+      setIsApiUploading(true)
+      setUploadProgress(15)
+      try {
+        const createdIds: string[] = []
+        const multi = validated.length > 1
+        for (let i = 0; i < validated.length; i++) {
+          const item = validated[i]
+          const strippedName = item.resolvedName
+            .replace(/\.[^/.]+$/, '')
+            .replace(/[_-]+/g, ' ')
+          const renamedFile =
+            item.resolvedName === item.file.name
+              ? item.file
+              : new File([item.file], item.resolvedName, { type: item.file.type })
+
+          const created = await addDocument({
+            title: multi ? strippedName : values.title,
+            fileName: item.resolvedName,
+            fileType: item.fileType,
+            fileSizeBytes: item.file.size,
+            category: values.category as DocumentCategory,
+            folderId: values.folderId === 'none' ? null : values.folderId,
+            issueDate: values.issueDate || undefined,
+            expiryDate: values.expiryDate || undefined,
+            description: values.description || undefined,
+            tagIds: selectedTagIds,
+            rawFile: renamedFile,
+          })
+          createdIds.push(created.id)
+          setUploadProgress(Math.round(((i + 1) / validated.length) * 100))
+        }
+        setUploadedDocIds(createdIds)
+        setRawFiles([])
+        setSelectedTagIds([])
+        reset()
+        setSelectedFolderId(folders[0]?.id ?? 'none')
+      } catch (err) {
+        setFileError(
+          err instanceof Error ? err.message : 'Upload failed against backend storage.',
+        )
+      } finally {
+        setIsApiUploading(false)
+      }
       return
     }
 
-    setUploadProgress(12)
+    setUploadProgress(15)
     setPendingJob({
-      file: selectedFile,
-      fileType: validation.fileType,
+      items: validated,
       values,
+      tagIds: selectedTagIds,
     })
   }
 
@@ -179,24 +284,38 @@ export function UploadDocumentPage() {
         }
       />
 
-      {/* Clear Phase 1 simulation notice */}
+      {/* Active mode notice */}
       <div className="flex items-start gap-2.5 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-xs text-foreground">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-        <span>
-          <strong>Frontend Simulation Mode:</strong> Selected files stay locally in your
-          browser memory for preview and testing. No files are transmitted to a remote server
-          in Phase 1.
-        </span>
+        {isApiMode ? (
+          <span>
+            <strong>Live Private Storage Upload:</strong> Files are validated by header magic
+            bytes on the Spring Boot backend and stored in your authenticated private{' '}
+            <code>documents</code> bucket.
+          </span>
+        ) : (
+          <span>
+            <strong>Frontend Simulation Mode:</strong> Selected files stay locally in your
+            browser memory for preview and testing. Duplicate filenames in the same folder are
+            automatically numbered.
+          </span>
+        )}
       </div>
 
-      {uploadedDocId && (
+      {uploadedDocIds.length > 0 && (
         <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-2.5 text-sm text-emerald-500">
             <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
             <div>
-              <p className="font-semibold">Simulated upload complete</p>
+              <p className="font-semibold">
+                {isApiMode ? 'Upload complete' : 'Simulated upload complete'} (
+                {uploadedDocIds.length}{' '}
+                {uploadedDocIds.length === 1 ? 'document' : 'documents'})
+              </p>
               <p className="text-xs text-muted-foreground">
-                Your document has been added to your local DocBack library.
+                {isApiMode
+                  ? 'Your files have been stored securely in your DocBack account.'
+                  : 'Your files have been added to your local DocBack library.'}
               </p>
             </div>
           </div>
@@ -204,7 +323,7 @@ export function UploadDocumentPage() {
             <Button
               type="button"
               size="sm"
-              onClick={() => navigate(`/documents/${uploadedDocId}`)}
+              onClick={() => navigate(`/documents/${uploadedDocIds[0]}`)}
             >
               Open Preview
             </Button>
@@ -222,40 +341,47 @@ export function UploadDocumentPage() {
         <CardContent>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
             <UploadDropzone
-              selectedFile={selectedFile}
+              selectedFiles={queuedItems}
               error={fileError}
               disabled={isUploading}
-              onFileSelected={handleFileSelected}
-              onValidationError={(msg) => {
-                setSelectedFile(null)
-                setFileError(msg)
-              }}
+              onFilesSelected={handleFilesSelected}
+              onValidationError={(msg) => setFileError(msg)}
               onRemoveFile={handleRemoveFile}
             />
 
             {isUploading && (
               <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-medium">
-                  <span>Simulating upload for {selectedFile?.name}...</span>
+                  <span>
+                    {isApiMode ? 'Uploading' : 'Simulating upload'} (
+                    {(pendingJob?.items.length ?? queuedItems.length)}{' '}
+                    {(pendingJob?.items.length ?? queuedItems.length) === 1 ? 'file' : 'files'})...
+                  </span>
                   <span>{uploadProgress}%</span>
                 </div>
                 <Progress value={uploadProgress} />
-                <div className="flex justify-end">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleCancelUpload}
-                  >
-                    Cancel Upload
-                  </Button>
-                </div>
+                {!isApiMode && (
+                  <div className="flex justify-end">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleCancelUpload}
+                    >
+                      Cancel Upload
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="doc-title">Document title</Label>
+                <Label htmlFor="doc-title">
+                  {queuedItems.length > 1
+                    ? 'Primary document title (individual filenames used for batch)'
+                    : 'Document title'}
+                </Label>
                 <Input
                   id="doc-title"
                   placeholder="e.g. Semester 2 Grade Report"
@@ -282,7 +408,7 @@ export function UploadDocumentPage() {
                         <SelectValue placeholder="Select category" />
                       </SelectTrigger>
                       <SelectContent>
-                        {DOCUMENT_CATEGORIES.map((cat) => (
+                        {categoryNames.map((cat) => (
                           <SelectItem key={cat} value={cat}>
                             {cat}
                           </SelectItem>
@@ -301,7 +427,10 @@ export function UploadDocumentPage() {
                   render={({ field }) => (
                     <Select
                       value={field.value}
-                      onValueChange={field.onChange}
+                      onValueChange={(val) => {
+                        field.onChange(val)
+                        setSelectedFolderId(val)
+                      }}
                       disabled={isUploading}
                     >
                       <SelectTrigger>
@@ -352,6 +481,16 @@ export function UploadDocumentPage() {
                   {...register('description')}
                 />
               </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label>Tags (optional)</Label>
+                <TagSelector
+                  tags={tags}
+                  selectedTagIds={selectedTagIds}
+                  onToggle={toggleTag}
+                  disabled={isUploading}
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
@@ -360,15 +499,24 @@ export function UploadDocumentPage() {
                 variant="outline"
                 disabled={isUploading}
                 onClick={() => {
-                  handleRemoveFile()
+                  handleCancelUpload()
+                  setRawFiles([])
+                  setFileError(null)
                   reset()
+                  setSelectedFolderId(folders[0]?.id ?? 'none')
                 }}
               >
                 Reset Form
               </Button>
               <Button type="submit" disabled={isUploading}>
                 <UploadCloud className="h-4 w-4" />
-                {isUploading ? 'Simulating Upload...' : 'Start Simulated Upload'}
+                {isUploading
+                  ? isApiMode
+                    ? 'Uploading...'
+                    : 'Simulating Upload...'
+                  : isApiMode
+                    ? 'Upload Document'
+                    : 'Start Simulated Upload'}
               </Button>
             </div>
           </form>

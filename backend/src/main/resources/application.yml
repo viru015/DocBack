@@ -1,0 +1,53 @@
+server:
+  port: ${PORT:${SERVER_PORT:8080}}
+
+spring:
+  application:
+    name: docback-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://127.0.0.1:54322/postgres}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  servlet:
+    multipart:
+      max-file-size: 45MB
+      max-request-size: 48MB
+      file-size-threshold: 256KB
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+docback:
+  cors:
+    allowed-origins: ${DOCBACK_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  supabase:
+    url: ${SUPABASE_URL:http://127.0.0.1:54321}
+    jwt-issuer: ${SUPABASE_JWT_ISSUER:http://127.0.0.1:54321/auth/v1}
+    jwks-uri: ${SUPABASE_JWKS_URI:http://127.0.0.1:54321/auth/v1/.well-known/jwks.json}
+    expected-audience: ${SUPABASE_JWT_AUDIENCE:authenticated}
+    service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
+    documents-bucket: ${SUPABASE_DOCUMENTS_BUCKET:documents}
+    backups-bucket: ${SUPABASE_BACKUPS_BUCKET:backups}
+    signed-url-expiry-seconds: ${SUPABASE_SIGNED_URL_EXPIRY_SECONDS:120}
+  upload:
+    max-file-size-bytes: ${DOCBACK_MAX_UPLOAD_BYTES:10485760}
+    max-backup-archive-bytes: ${DOCBACK_MAX_BACKUP_UPLOAD_BYTES:47185920}
+    max-backup-uncompressed-bytes: ${DOCBACK_MAX_BACKUP_UNCOMPRESSED_BYTES:62914560}
+  rate-limit:
+    enabled: ${DOCBACK_RATE_LIMIT_ENABLED:true}
+    file-requests-per-minute: ${DOCBACK_RATE_LIMIT_FILE_RPM:20}
+    general-requests-per-minute: ${DOCBACK_RATE_LIMIT_GENERAL_RPM:90}
+  scan:
+    clamav-enabled: ${DOCBACK_CLAMAV_ENABLED:false}
+    clamav-host: ${DOCBACK_CLAMAV_HOST:127.0.0.1}
+    clamav-port: ${DOCBACK_CLAMAV_PORT:3310}
+    clamav-timeout-ms: ${DOCBACK_CLAMAV_TIMEOUT_MS:5000}

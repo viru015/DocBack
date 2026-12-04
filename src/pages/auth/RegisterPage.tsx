@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 
 const registerSchema = z
   .object({
@@ -29,10 +29,13 @@ type RegisterFormValues = z.infer<typeof registerSchema>
 
 export function RegisterPage() {
   const navigate = useNavigate()
-  const { registerDemo } = useAppState()
+  const { dataMode, registerDemo, registerApi } = useAppState()
+  const isApiMode = dataMode === 'api'
+
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [googleNotice, setGoogleNotice] = useState<string | null>(null)
 
   const {
@@ -49,8 +52,29 @@ export function RegisterPage() {
     },
   })
 
-  const onSubmit = (values: RegisterFormValues) => {
+  const onSubmit = async (values: RegisterFormValues) => {
     setGoogleNotice(null)
+    setErrorMessage(null)
+
+    if (isApiMode) {
+      try {
+        const result = await registerApi(values.fullName, values.email, values.password)
+        if (result.requiresEmailConfirmation) {
+          setSuccessMessage(
+            'Account created. Check your inbox to confirm your email address before signing in.',
+          )
+        } else {
+          setSuccessMessage('Account created cleanly. Opening your DocBack workspace...')
+          navigate('/dashboard')
+        }
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to create account. Please try again.',
+        )
+      }
+      return
+    }
+
     setSuccessMessage('Demo account validated. Opening your DocBack workspace...')
     registerDemo(values.fullName, values.email)
     window.setTimeout(() => {
@@ -68,6 +92,13 @@ export function RegisterPage() {
           <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-500">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{successMessage}</span>
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{errorMessage}</span>
           </div>
         )}
 
@@ -167,7 +198,11 @@ export function RegisterPage() {
 
         <Button type="submit" className="w-full" disabled={isSubmitting}>
           <UserPlus className="h-4 w-4" />
-          Create Account (Demo Mode)
+          {isSubmitting
+            ? 'Creating account...'
+            : isApiMode
+              ? 'Create Account'
+              : 'Create Account (Demo Mode)'}
         </Button>
 
         <div className="relative py-1">

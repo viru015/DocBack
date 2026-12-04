@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
+  Activity,
   Bell,
   LogOut,
   Moon,
@@ -17,8 +18,10 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { useAppState } from '@/context/AppStateContext'
-import { useTheme } from '@/context/ThemeContext'
+import { appEnv, isApiBackendConfigured } from '@/config/env'
+import { useAppState } from '@/hooks/useAppState'
+import { useTheme } from '@/hooks/useTheme'
+import { docbackApi } from '@/services/docbackApi'
 import { cn } from '@/lib/utils'
 
 export function SettingsPage() {
@@ -34,6 +37,20 @@ export function SettingsPage() {
 
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [backendStatus, setBackendStatus] = useState<string | null>(null)
+  const [checkingHealth, setCheckingHealth] = useState(false)
+
+  const handleCheckBackendHealth = async () => {
+    setCheckingHealth(true)
+    try {
+      const res = await docbackApi.checkHealth()
+      setBackendStatus(`Backend ${res.status} (${res.service})`)
+    } catch {
+      setBackendStatus(`Backend unreachable at ${appEnv.apiBaseUrl}`)
+    } finally {
+      setCheckingHealth(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -121,9 +138,13 @@ export function SettingsPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/25 p-3.5">
               <div>
-                <p className="text-sm font-medium text-foreground">Reset Demo Data</p>
+                <p className="text-sm font-medium text-foreground">
+                  {appEnv.dataMode === 'api' ? 'Refresh Workspace' : 'Reset Demo Data'}
+                </p>
                 <p className="text-xs text-muted-foreground">
-                  Restore sample student files, folders, and reminders.
+                  {appEnv.dataMode === 'api'
+                    ? 'Reload documents, folders, reminders, and backups from backend.'
+                    : 'Restore sample student files, folders, and reminders.'}
                 </p>
               </div>
               <Button
@@ -133,7 +154,7 @@ export function SettingsPage() {
                 onClick={() => setResetConfirmOpen(true)}
               >
                 <RotateCcw className="h-4 w-4" />
-                Reset
+                {appEnv.dataMode === 'api' ? 'Refresh' : 'Reset'}
               </Button>
             </div>
           </CardContent>
@@ -208,15 +229,43 @@ export function SettingsPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-2 text-xs text-muted-foreground">
-              <div className="flex items-center justify-between">
-                <span className="font-medium text-foreground">Authentication Mode</span>
-                <Badge variant="secondary">Frontend Demo Session</Badge>
+            <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-2.5 text-xs text-muted-foreground">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">Data Mode</span>
+                <Badge variant={appEnv.dataMode === 'api' ? 'accent' : 'secondary'}>
+                  {appEnv.dataMode === 'api' ? 'Backend API Mode' : 'Mock Mode (Local Demo)'}
+                </Badge>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">API Base URL</span>
+                <code className="text-[11px] text-foreground">{appEnv.apiBaseUrl}</code>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">Supabase Auth Config</span>
+                <span>{isApiBackendConfigured() ? 'Configured' : 'Using Demo Mode'}</span>
               </div>
               <p>
-                No real credentials, Supabase tokens, or remote private storage buckets are
-                connected in Phase 1. Data changes are stored locally in browser storage.
+                {appEnv.dataMode === 'mock'
+                  ? 'Currently running in offline Mock Mode using browser localStorage. Set VITE_DATA_MODE=api and Supabase env vars in .env.local to connect to Spring Boot.'
+                  : 'Running against the Spring Boot REST API with Supabase Auth Bearer JWTs.'}
               </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={checkingHealth}
+                  onClick={handleCheckBackendHealth}
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  {checkingHealth ? 'Checking...' : 'Check Backend Health'}
+                </Button>
+                {backendStatus && (
+                  <span className="text-[11px] font-medium text-foreground">
+                    {backendStatus}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4">

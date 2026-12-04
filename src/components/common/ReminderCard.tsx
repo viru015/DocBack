@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Circle,
   FileText,
+  Pencil,
   Trash2,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -18,6 +19,7 @@ interface ReminderCardProps {
   reminder: ReminderItem
   linkedDocument?: DocumentItem
   onToggleComplete: (id: string) => void
+  onEdit?: (reminder: ReminderItem) => void
   onDelete: (id: string) => void
 }
 
@@ -25,6 +27,7 @@ export function ReminderCard({
   reminder,
   linkedDocument,
   onToggleComplete,
+  onEdit,
   onDelete,
 }: ReminderCardProps) {
   const status = getReminderStatus(reminder)
@@ -108,16 +111,30 @@ export function ReminderCard({
           </div>
         </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => onDelete(reminder.id)}
-          aria-label={`Delete reminder ${reminder.title}`}
-          className="shrink-0 text-muted-foreground hover:text-destructive"
-        >
-          <Trash2 className="h-4 w-4" />
-        </Button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => onEdit(reminder)}
+              aria-label={`Edit reminder ${reminder.title}`}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => onDelete(reminder.id)}
+            aria-label={`Delete reminder ${reminder.title}`}
+            className="text-muted-foreground hover:text-destructive"
+          >
+            <Trash2 className="h-4 w-4" />
+          </Button>
+        </div>
       </CardContent>
     </Card>
   )

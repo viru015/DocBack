@@ -26,6 +26,7 @@ interface AppSidebarProps {
   onCloseMobile: () => void
   onRequestLogout: () => void
   usedStorageBytes: number
+  quotaBytes?: number
   overdueRemindersCount: number
 }
 
@@ -50,9 +51,10 @@ export function AppSidebar({
   onCloseMobile,
   onRequestLogout,
   usedStorageBytes,
+  quotaBytes = STORAGE_QUOTA_BYTES,
   overdueRemindersCount,
 }: AppSidebarProps) {
-  const storagePct = getStorageUsagePercentage(usedStorageBytes, STORAGE_QUOTA_BYTES)
+  const storagePct = getStorageUsagePercentage(usedStorageBytes, quotaBytes)
 
   const renderNavContent = (isMobile: boolean) => {
     const isCompact = !isMobile && collapsed
@@ -215,7 +217,7 @@ export function AppSidebar({
                 />
               </div>
               <p className="text-[11px] text-muted-foreground">
-                {formatBytes(usedStorageBytes)} of {formatBytes(STORAGE_QUOTA_BYTES, 0)}
+                {formatBytes(usedStorageBytes)} of {formatBytes(quotaBytes, 0)}
               </p>
             </div>
           )}

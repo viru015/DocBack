@@ -1,4 +1,5 @@
 import type {
+  ActivityLogItem,
   AppNotification,
   BackupRecord,
   DocumentItem,
@@ -370,5 +371,40 @@ export const INITIAL_NOTIFICATIONS: AppNotification[] = [
     timestamp: '2026-11-30T21:16:00Z',
     read: true,
     linkTo: '/backup',
+  },
+]
+
+export const INITIAL_ACTIVITY_LOGS: ActivityLogItem[] = [
+  {
+    id: 'act-1',
+    entityType: 'backup',
+    entityId: 'bkp-1',
+    action: 'backup.simulated',
+    summary: 'Recorded simulated snapshot "DocBack Snapshot — Nov 30, 2026"',
+    timestamp: '2026-11-30T21:15:00Z',
+  },
+  {
+    id: 'act-2',
+    entityType: 'document',
+    entityId: 'doc-2',
+    action: 'document.uploaded',
+    summary: 'Added "Resume 2026.pdf" to Internships & Career',
+    timestamp: '2026-11-30T16:45:00Z',
+  },
+  {
+    id: 'act-3',
+    entityType: 'document',
+    entityId: 'doc-1',
+    action: 'document.uploaded',
+    summary: 'Added "Semester 1 Marksheet.pdf" to University Transcripts',
+    timestamp: '2026-11-28T14:20:00Z',
+  },
+  {
+    id: 'act-4',
+    entityType: 'reminder',
+    entityId: 'rem-5',
+    action: 'reminder.completed',
+    summary: 'Marked "Archive Fall Semester Course Syllabi" as completed',
+    timestamp: '2026-11-20T12:05:00Z',
   },
 ]

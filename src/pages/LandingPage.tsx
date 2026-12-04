@@ -15,7 +15,7 @@ import { ThemeToggle } from '@/components/common/ThemeToggle'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 
 const CURRENT_YEAR = new Date().getFullYear()
 

@@ -16,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useAppState } from '@/context/AppStateContext'
+import { useAppState } from '@/hooks/useAppState'
 import { EDUCATION_LEVELS } from '@/utils/constants'
 
 const profileSchema = z.object({
@@ -31,7 +31,8 @@ const profileSchema = z.object({
 type ProfileFormValues = z.infer<typeof profileSchema>
 
 export function ProfilePage() {
-  const { profile, documents, folders, updateProfile } = useAppState()
+  const { dataMode, profile, documents, folders, updateProfile } = useAppState()
+  const isApiMode = dataMode === 'api'
   const [isEditing, setIsEditing] = useState(false)
   const [savedBanner, setSavedBanner] = useState(false)
 
@@ -91,7 +92,11 @@ export function ProfilePage() {
       {savedBanner && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-500">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>Profile updated in local demo storage.</span>
+          <span>
+            {isApiMode
+              ? 'Profile updated in your DocBack account.'
+              : 'Profile updated in local demo storage.'}
+          </span>
         </div>
       )}
 
@@ -142,7 +147,17 @@ export function ProfilePage() {
 
                   <div className="space-y-1.5">
                     <Label htmlFor="prof-email">Email</Label>
-                    <Input id="prof-email" type="email" {...register('email')} />
+                    <Input
+                      id="prof-email"
+                      type="email"
+                      disabled={isApiMode}
+                      {...register('email')}
+                    />
+                    {isApiMode && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Account email is managed by Supabase Auth.
+                      </p>
+                    )}
                     {errors.email && (
                       <p className="text-xs text-destructive">{errors.email.message}</p>
                     )}

@@ -2,6 +2,7 @@ import { FileImage, FileText, Folder } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { CategoryBadge } from './CategoryBadge'
 import { DocumentActionsMenu } from './DocumentActionsMenu'
+import { TagBadge } from './TagBadge'
 import type { DocumentItem } from '@/types'
 import { formatBytes, formatDate } from '@/utils/formatters'
 
@@ -70,6 +71,18 @@ export function DocumentTable({
                       <p className="truncate text-xs text-muted-foreground max-w-[200px] sm:max-w-[260px]">
                         {doc.fileName}
                       </p>
+                      {doc.tags && doc.tags.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {doc.tags.slice(0, 2).map((tag) => (
+                            <TagBadge key={tag.id} name={tag.name} color={tag.color} />
+                          ))}
+                          {doc.tags.length > 2 && (
+                            <span className="text-[10px] text-muted-foreground self-center">
+                              +{doc.tags.length - 2}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </td>

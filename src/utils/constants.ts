@@ -1,11 +1,14 @@
 import type { DocumentCategory, DocumentFileType, ReminderType } from '@/types'
 
 /**
- * Configurable upload limit in megabytes.
- * Adjust here or override via environment config when backend API is connected.
+ * Configurable upload & archive limits aligned with free-tier backend & Supabase Storage caps.
+ * Adjust via backend/Supabase limits when scaling beyond free-tier.
  */
-export const MAX_UPLOAD_SIZE_MB = 20
+export const MAX_UPLOAD_SIZE_MB = 10
 export const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+export const MAX_BACKUP_ARCHIVE_MB = 45
+export const MAX_BACKUP_ARCHIVE_BYTES = MAX_BACKUP_ARCHIVE_MB * 1024 * 1024
 
 export const ACCEPTED_FILE_TYPES: DocumentFileType[] = ['PDF', 'JPG', 'JPEG', 'PNG']
 
@@ -41,9 +44,9 @@ export const EDUCATION_LEVELS = [
   'Doctoral',
 ] as const
 
-export const STORAGE_QUOTA_BYTES = 2 * 1024 * 1024 * 1024 // 2 GB student vault quota (demo)
+export const STORAGE_QUOTA_BYTES = 100 * 1024 * 1024 // 100 MB default per-user student vault quota
 
-export const CATEGORY_DESCRIPTIONS: Record<DocumentCategory, string> = {
+export const CATEGORY_DESCRIPTIONS: Record<string, string> = {
   Academic: 'Marksheets, transcripts, admit cards, and semester grade reports.',
   Identity: 'University ID cards, library passes, and neutral verification records.',
   Certificates: 'Course completions, hackathon awards, and merit certificates.',

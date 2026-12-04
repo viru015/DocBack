@@ -1,4 +1,4 @@
-import { ACCEPTED_MIME_TYPES, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_MB } from './constants'
+import { ACCEPTED_MIME_TYPES, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_MB } from './constants.ts'
 import type { DocumentFileType, ReminderItem, ReminderStatus } from '@/types'
 
 export function formatBytes(bytes: number, decimals = 1): string {
@@ -108,4 +108,25 @@ export function createInitials(name: string): string {
 export function getStorageUsagePercentage(usedBytes: number, quotaBytes: number): number {
   if (usedBytes <= 0 || quotaBytes <= 0) return 0
   return Math.min(100, Math.max(1, Math.round((usedBytes / quotaBytes) * 100)))
+}
+
+export function resolveUniqueFileName(
+  desiredName: string,
+  existingNames: string[],
+): { fileName: string; isDuplicate: boolean } {
+  const lowerExisting = new Set(existingNames.map((n) => n.trim().toLowerCase()))
+  const normalized = desiredName.trim()
+  if (!lowerExisting.has(normalized.toLowerCase())) {
+    return { fileName: normalized, isDuplicate: false }
+  }
+
+  const lastDot = normalized.lastIndexOf('.')
+  const base = lastDot > 0 ? normalized.slice(0, lastDot) : normalized
+  const ext = lastDot > 0 ? normalized.slice(lastDot) : ''
+
+  let counter = 2
+  while (lowerExisting.has(`${base} (${counter})${ext}`.toLowerCase())) {
+    counter += 1
+  }
+  return { fileName: `${base} (${counter})${ext}`, isDuplicate: true }
 }

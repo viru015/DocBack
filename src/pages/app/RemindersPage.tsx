@@ -26,8 +26,8 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { useAppState } from '@/context/AppStateContext'
-import type { ReminderType } from '@/types'
+import { useAppState } from '@/hooks/useAppState'
+import type { ReminderItem, ReminderType } from '@/types'
 import { REMINDER_TYPES } from '@/utils/constants'
 import { getReminderStatus } from '@/utils/formatters'
 
@@ -49,16 +49,29 @@ const reminderSchema = z.object({
 
 type ReminderFormValues = z.infer<typeof reminderSchema>
 
+function toLocalDateTimeParts(iso: string): { date: string; time: string } {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return { date: '2026-12-15', time: '09:00' }
+  const yyyy = d.getFullYear()
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const min = String(d.getMinutes()).padStart(2, '0')
+  return { date: `${yyyy}-${mm}-${dd}`, time: `${hh}:${min}` }
+}
+
 export function RemindersPage() {
   const {
     reminders,
     documents,
     addReminder,
+    updateReminder,
     toggleReminderCompleted,
     deleteReminder,
   } = useAppState()
 
-  const [createOpen, setCreateOpen] = useState(false)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [editingReminder, setEditingReminder] = useState<ReminderItem | null>(null)
 
   const {
     register,
@@ -77,6 +90,33 @@ export function RemindersPage() {
       notes: '',
     },
   })
+
+  const openCreateDialog = () => {
+    setEditingReminder(null)
+    reset({
+      title: '',
+      type: 'Exam & Academic',
+      date: '2026-12-15',
+      time: '09:00',
+      linkedDocumentId: 'none',
+      notes: '',
+    })
+    setDialogOpen(true)
+  }
+
+  const openEditDialog = (rem: ReminderItem) => {
+    const parts = toLocalDateTimeParts(rem.dueAt)
+    setEditingReminder(rem)
+    reset({
+      title: rem.title,
+      type: rem.type,
+      date: parts.date,
+      time: parts.time,
+      linkedDocumentId: rem.linkedDocumentId ?? 'none',
+      notes: rem.notes ?? '',
+    })
+    setDialogOpen(true)
+  }
 
   const docMap = useMemo(
     () => Object.fromEntries(documents.map((d) => [d.id, d])),
@@ -97,16 +137,22 @@ export function RemindersPage() {
 
   const onSubmit = (values: ReminderFormValues) => {
     const isoDue = new Date(`${values.date}T${values.time}:00`).toISOString()
-    addReminder({
+    const payload = {
       title: values.title,
       type: values.type as ReminderType,
       dueAt: isoDue,
       linkedDocumentId:
         values.linkedDocumentId === 'none' ? null : values.linkedDocumentId,
       notes: values.notes,
-    })
+    }
+    if (editingReminder) {
+      updateReminder(editingReminder.id, payload)
+    } else {
+      addReminder(payload)
+    }
+    setDialogOpen(false)
+    setEditingReminder(null)
     reset()
-    setCreateOpen(false)
   }
 
   const renderList = (items: typeof reminders, emptyTitle: string, emptyDesc: string) => {
@@ -117,7 +163,7 @@ export function RemindersPage() {
           title={emptyTitle}
           description={emptyDesc}
           action={
-            <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
+            <Button type="button" size="sm" onClick={openCreateDialog}>
               <Plus className="h-4 w-4" />
               New Reminder
             </Button>
@@ -136,6 +182,7 @@ export function RemindersPage() {
               rem.linkedDocumentId ? docMap[rem.linkedDocumentId] : undefined
             }
             onToggleComplete={toggleReminderCompleted}
+            onEdit={openEditDialog}
             onDelete={deleteReminder}
           />
         ))}
@@ -149,7 +196,7 @@ export function RemindersPage() {
         title="Reminders"
         description="Track document renewals, exam dates, fee deadlines, and application milestones."
         actions={
-          <Button type="button" onClick={() => setCreateOpen(true)}>
+          <Button type="button" onClick={openCreateDialog}>
             <Plus className="h-4 w-4" />
             Create Reminder
           </Button>
@@ -194,11 +241,19 @@ export function RemindersPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Create Reminder Dialog */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+      {/* Create / Edit Reminder Dialog */}
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open)
+          if (!open) setEditingReminder(null)
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create Reminder</DialogTitle>
+            <DialogTitle>
+              {editingReminder ? 'Edit Reminder' : 'Create Reminder'}
+            </DialogTitle>
             <DialogDescription>
               Schedule a deadline and optionally link it to a document in your library.
             </DialogDescription>
@@ -292,11 +347,13 @@ export function RemindersPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setCreateOpen(false)}
+                onClick={() => setDialogOpen(false)}
               >
                 Cancel
               </Button>
-              <Button type="submit">Save Reminder</Button>
+              <Button type="submit">
+                {editingReminder ? 'Save Changes' : 'Save Reminder'}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

@@ -1,13 +1,22 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
+import { appEnv } from '@/config/env'
 import {
+  AppStateContext,
+  type AddDocumentInput,
+  type AddReminderInput,
+  type AppStateContextValue,
+  type ToastMessage,
+  type UpdateDocumentInput,
+  type UpdateReminderInput,
+} from '@/context/appStateContextValue'
+import {
+  INITIAL_ACTIVITY_LOGS,
   INITIAL_BACKUPS,
   INITIAL_DOCUMENTS,
   INITIAL_FOLDERS,
@@ -16,159 +25,300 @@ import {
   INITIAL_PROFILE,
   INITIAL_REMINDERS,
 } from '@/mock/data'
+import {
+  ApiError,
+  subscribeWakingState,
+  wakeBackendHealth,
+} from '@/services/apiClient'
+import {
+  docbackApi,
+  type BackendActivityLog,
+  type BackendBackupRecord,
+  type BackendCategory,
+  type BackendDocument,
+  type BackendFolder,
+  type BackendProfile,
+  type BackendReminder,
+  type BackendTag,
+} from '@/services/docbackApi'
 import { storageService } from '@/services/storageService'
+import { SessionExpiredError, supabaseAuthClient } from '@/services/supabaseAuthClient'
 import type {
+  ActivityEntityType,
+  ActivityLogItem,
   AppNotification,
   BackupRecord,
-  DocumentCategory,
-  DocumentFileType,
+  BackupRestoreSummary,
+  CategoryItem,
   DocumentItem,
   FolderItem,
   NotificationPreferences,
   ReminderItem,
   ReminderType,
+  RestoreConflictMode,
   StudentProfile,
+  TagColor,
+  TagItem,
 } from '@/types'
+import { STORAGE_QUOTA_BYTES } from '@/utils/constants'
 import { createInitials } from '@/utils/formatters'
 
-export interface ToastMessage {
-  id: string
-  title: string
-  description?: string
-  variant: 'default' | 'success' | 'warning' | 'destructive'
+const isApiMode = appEnv.dataMode === 'api'
+
+const EMPTY_PROFILE: StudentProfile = {
+  fullName: 'Student Account',
+  email: '',
+  educationLevel: 'Undergraduate',
+  institution: '',
+  academicYear: '',
+  studentIdLabel: '',
+  avatarInitials: 'DB',
+  storageQuotaBytes: STORAGE_QUOTA_BYTES,
 }
 
-export interface AddDocumentInput {
-  title: string
-  fileName: string
-  fileType: DocumentFileType
-  fileSizeBytes: number
-  category: DocumentCategory
-  folderId: string | null
-  issueDate?: string
-  expiryDate?: string
-  description?: string
-  localPreviewUrl?: string
+const DEFAULT_PREFS: NotificationPreferences = {
+  expiryAlerts: true,
+  reminderEmails: true,
+  backupSummaries: true,
+  securityNotices: true,
 }
 
-export interface UpdateDocumentInput {
-  title: string
-  category: DocumentCategory
-  folderId: string | null
-  issueDate?: string
-  expiryDate?: string
-  description?: string
-}
-
-export interface AddReminderInput {
-  title: string
-  type: ReminderType
-  dueAt: string
-  linkedDocumentId: string | null
-  notes?: string
-}
-
-interface AppStateContextValue {
-  isAuthenticated: boolean
-  documents: DocumentItem[]
-  folders: FolderItem[]
-  reminders: ReminderItem[]
-  backups: BackupRecord[]
+function mapBackendProfile(p: BackendProfile): {
   profile: StudentProfile
-  notificationPrefs: NotificationPreferences
-  notifications: AppNotification[]
-  globalSearch: string
-  toasts: ToastMessage[]
-  setGlobalSearch: (value: string) => void
-  pushToast: (toast: Omit<ToastMessage, 'id'>) => void
-  dismissToast: (id: string) => void
-
-  // Demo Auth Actions
-  loginDemo: (email?: string) => void
-  registerDemo: (name: string, email: string) => void
-  logoutDemo: () => void
-
-  // Document Actions
-  addDocument: (input: AddDocumentInput) => DocumentItem
-  updateDocument: (id: string, input: UpdateDocumentInput) => void
-  renameDocument: (id: string, newTitle: string) => void
-  moveDocument: (id: string, folderId: string | null) => void
-  deleteDocument: (id: string) => void
-  simulateDownloadDocument: (doc: DocumentItem) => void
-
-  // Folder Actions
-  createFolder: (name: string, description?: string, color?: FolderItem['color']) => FolderItem
-  renameFolder: (id: string, newName: string) => void
-  deleteFolder: (id: string) => void
-
-  // Reminder Actions
-  addReminder: (input: AddReminderInput) => ReminderItem
-  toggleReminderCompleted: (id: string) => void
-  deleteReminder: (id: string) => void
-
-  // Backup Actions (Simulated)
-  createSimulatedBackup: (customName?: string) => BackupRecord
-  simulateDownloadBackup: (backup: BackupRecord) => void
-  simulateRestoreBackup: (backup: BackupRecord) => void
-
-  // Profile & Settings
-  updateProfile: (updated: Omit<StudentProfile, 'avatarInitials'>) => void
-  updateNotificationPrefs: (prefs: NotificationPreferences) => void
-  markAllNotificationsRead: () => void
-  resetDemoWorkspace: () => void
+  prefs: NotificationPreferences
+} {
+  const fullName = p.fullName || 'DocBack Student'
+  const rawPrefs = p.notificationPreferences ?? {}
+  return {
+    profile: {
+      fullName,
+      email: p.email ?? '',
+      educationLevel: p.educationLevel ?? 'Undergraduate',
+      institution: p.institution ?? '',
+      academicYear: p.academicYear ?? '',
+      studentIdLabel: p.studentIdLabel ?? '',
+      avatarInitials: createInitials(fullName),
+      storageQuotaBytes: p.storageQuotaBytes ?? STORAGE_QUOTA_BYTES,
+    },
+    prefs: {
+      expiryAlerts: rawPrefs.expiryAlerts ?? true,
+      reminderEmails: rawPrefs.reminderEmails ?? true,
+      backupSummaries: rawPrefs.backupSummaries ?? true,
+      securityNotices: rawPrefs.securityNotices ?? true,
+    },
+  }
 }
 
-const AppStateContext = createContext<AppStateContextValue | undefined>(undefined)
+function mapBackendCategory(c: BackendCategory): CategoryItem {
+  return {
+    id: c.id,
+    name: c.name,
+    slug: c.slug,
+    description: c.description ?? undefined,
+    system: c.system,
+    documentCount: c.documentCount,
+  }
+}
+
+function mapBackendFolder(f: BackendFolder): FolderItem {
+  return {
+    id: f.id,
+    name: f.name,
+    description: f.description ?? undefined,
+    color: f.color,
+    createdAt: f.createdAt,
+    updatedAt: f.updatedAt,
+  }
+}
+
+function mapBackendTag(t: BackendTag): TagItem {
+  return {
+    id: t.id,
+    name: t.name,
+    color: t.color,
+    documentCount: t.documentCount,
+    createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
+  }
+}
+
+function mapBackendDocument(d: BackendDocument): DocumentItem {
+  return {
+    id: d.id,
+    title: d.title,
+    fileName: d.fileName,
+    fileType: d.fileType,
+    fileSizeBytes: d.fileSizeBytes,
+    category: d.categoryName,
+    folderId: d.folderId,
+    tags: d.tags?.map((t) => ({ id: t.id, name: t.name, color: t.color })) ?? [],
+    uploadDate: d.uploadedAt,
+    issueDate: d.issueDate ?? undefined,
+    expiryDate: d.expiryDate ?? undefined,
+    pages: d.pageCount ?? undefined,
+    description: d.description ?? undefined,
+  }
+}
+
+function mapBackendReminder(r: BackendReminder): ReminderItem {
+  return {
+    id: r.id,
+    title: r.title,
+    type: r.reminderType as ReminderType,
+    dueAt: r.dueAt,
+    linkedDocumentId: r.documentId,
+    completed: r.completed,
+    notes: r.notes ?? undefined,
+  }
+}
+
+function mapBackendBackup(b: BackendBackupRecord): BackupRecord {
+  const normalizedStatus: BackupRecord['status'] =
+    b.status === 'processing' ||
+    b.status === 'failed' ||
+    b.status === 'completed' ||
+    b.status === 'restored'
+      ? b.status
+      : 'completed'
+  return {
+    id: b.id,
+    name: b.name,
+    createdAt: b.createdAt,
+    documentCount: b.documentCount,
+    folderCount: b.folderCount,
+    totalSizeBytes: b.totalSizeBytes,
+    status: normalizedStatus,
+    format: b.format.toUpperCase() + ' Archive',
+    errorMessage: b.errorMessage ?? undefined,
+  }
+}
+
+function formatBackendActivitySummary(a: BackendActivityLog): string {
+  const nameOrTitle =
+    (typeof a.metadata?.title === 'string' && a.metadata.title) ||
+    (typeof a.metadata?.name === 'string' && a.metadata.name) ||
+    ''
+  return nameOrTitle ? `${a.action}: ${nameOrTitle}` : a.action
+}
+
+function mapBackendActivity(a: BackendActivityLog): ActivityLogItem {
+  return {
+    id: a.id,
+    entityType: (a.entityType as ActivityEntityType) || 'document',
+    entityId: a.entityId ?? undefined,
+    action: a.action,
+    summary: formatBackendActivitySummary(a),
+    timestamp: a.createdAt,
+  }
+}
 
 export function AppStateProvider({ children }: { children: ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() =>
-    storageService.getDemoAuthenticated(),
+    isApiMode
+      ? supabaseAuthClient.hasValidOrRefreshableSession()
+      : storageService.getDemoAuthenticated(),
   )
-  const [documents, setDocuments] = useState<DocumentItem[]>(() => storageService.getDocuments())
-  const [folders, setFolders] = useState<FolderItem[]>(() => storageService.getFolders())
-  const [reminders, setReminders] = useState<ReminderItem[]>(() => storageService.getReminders())
-  const [backups, setBackups] = useState<BackupRecord[]>(() => storageService.getBackups())
-  const [profile, setProfile] = useState<StudentProfile>(() => storageService.getProfile())
+  const [isLoadingData, setIsLoadingData] = useState<boolean>(false)
+  const [isWakingBackend, setIsWakingBackend] = useState<boolean>(false)
+  const [dataError, setDataError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isApiMode) return
+    return subscribeWakingState(setIsWakingBackend)
+  }, [])
+
+  const [documents, setDocuments] = useState<DocumentItem[]>(() =>
+    isApiMode ? [] : storageService.getDocuments(),
+  )
+  const [folders, setFolders] = useState<FolderItem[]>(() =>
+    isApiMode ? [] : storageService.getFolders(),
+  )
+  const [categories, setCategories] = useState<CategoryItem[]>(() =>
+    isApiMode ? [] : storageService.getCategories(),
+  )
+  const [tags, setTags] = useState<TagItem[]>(() =>
+    isApiMode ? [] : storageService.getTags(),
+  )
+  const [reminders, setReminders] = useState<ReminderItem[]>(() =>
+    isApiMode ? [] : storageService.getReminders(),
+  )
+  const [backups, setBackups] = useState<BackupRecord[]>(() =>
+    isApiMode ? [] : storageService.getBackups(),
+  )
+  const [profile, setProfile] = useState<StudentProfile>(() =>
+    isApiMode ? EMPTY_PROFILE : storageService.getProfile(),
+  )
   const [notificationPrefs, setNotificationPrefs] = useState<NotificationPreferences>(() =>
-    storageService.getNotificationPrefs(),
+    isApiMode ? DEFAULT_PREFS : storageService.getNotificationPrefs(),
   )
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
-    storageService.getNotifications(),
+    isApiMode ? [] : storageService.getNotifications(),
+  )
+  const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>(() =>
+    isApiMode ? [] : storageService.getActivityLogs(),
   )
   const [globalSearch, setGlobalSearch] = useState('')
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
+  // Persist demo data only when operating in mock mode
   useEffect(() => {
-    storageService.setDemoAuthenticated(isAuthenticated)
+    if (!isApiMode) storageService.setDemoAuthenticated(isAuthenticated)
   }, [isAuthenticated])
 
   useEffect(() => {
-    storageService.saveDocuments(documents)
+    if (!isApiMode) storageService.saveDocuments(documents)
   }, [documents])
 
   useEffect(() => {
-    storageService.saveFolders(folders)
+    if (!isApiMode) storageService.saveFolders(folders)
   }, [folders])
 
   useEffect(() => {
-    storageService.saveReminders(reminders)
+    if (!isApiMode) storageService.saveCategories(categories)
+  }, [categories])
+
+  useEffect(() => {
+    if (!isApiMode) storageService.saveTags(tags)
+  }, [tags])
+
+  useEffect(() => {
+    if (!isApiMode) storageService.saveReminders(reminders)
   }, [reminders])
 
   useEffect(() => {
-    storageService.saveBackups(backups)
+    if (!isApiMode) storageService.saveBackups(backups)
   }, [backups])
 
   useEffect(() => {
-    storageService.saveProfile(profile)
+    if (!isApiMode) storageService.saveProfile(profile)
   }, [profile])
 
   useEffect(() => {
-    storageService.saveNotificationPrefs(notificationPrefs)
+    if (!isApiMode) storageService.saveNotificationPrefs(notificationPrefs)
   }, [notificationPrefs])
 
   useEffect(() => {
-    storageService.saveNotifications(notifications)
+    if (!isApiMode) storageService.saveNotifications(notifications)
   }, [notifications])
+
+  useEffect(() => {
+    if (!isApiMode) storageService.saveActivityLogs(activityLogs)
+  }, [activityLogs])
+
+  const recordActivity = useCallback(
+    (entityType: ActivityEntityType, action: string, summary: string, entityId?: string) => {
+      const entry: ActivityLogItem = {
+        id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        entityType,
+        entityId,
+        action,
+        summary,
+        timestamp: new Date().toISOString(),
+      }
+      setActivityLogs((prev) => [entry, ...prev].slice(0, 50))
+    },
+    [],
+  )
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id))
@@ -181,6 +331,142 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setToasts((prev) => prev.filter((item) => item.id !== id))
     }, 4500)
   }, [])
+
+  const clearApiState = useCallback(() => {
+    setDocuments([])
+    setFolders([])
+    setCategories([])
+    setTags([])
+    setReminders([])
+    setBackups([])
+    setProfile(EMPTY_PROFILE)
+    setNotificationPrefs(DEFAULT_PREFS)
+    setNotifications([])
+    setActivityLogs([])
+    setDataError(null)
+  }, [])
+
+  const handleApiFailure = useCallback(
+    (error: unknown, fallbackMessage: string) => {
+      if (
+        (error instanceof ApiError && error.status === 401) ||
+        error instanceof SessionExpiredError
+      ) {
+        supabaseAuthClient.clearSession()
+        setIsAuthenticated(false)
+        clearApiState()
+        pushToast({
+          title: 'Session expired',
+          description: 'Please sign in again to continue.',
+          variant: 'destructive',
+        })
+        return
+      }
+      const message = error instanceof Error ? error.message : fallbackMessage
+      pushToast({
+        title: fallbackMessage,
+        description: message,
+        variant: 'destructive',
+      })
+    },
+    [clearApiState, pushToast],
+  )
+
+  const getValidToken = useCallback(async (): Promise<string> => {
+    try {
+      const session = await supabaseAuthClient.ensureFreshSession()
+      return session.accessToken
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        supabaseAuthClient.clearSession()
+        setIsAuthenticated(false)
+        clearApiState()
+        pushToast({
+          title: 'Session expired',
+          description: 'Please sign in again to continue.',
+          variant: 'destructive',
+        })
+      }
+      throw error
+    }
+  }, [clearApiState, pushToast])
+
+  const runWithAuth = useCallback(
+    async <T,>(operation: (token: string) => Promise<T>): Promise<T> => {
+      const token = await getValidToken()
+      try {
+        return await operation(token)
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          const refreshed = await supabaseAuthClient.refreshSession()
+          return await operation(refreshed.accessToken)
+        }
+        throw err
+      }
+    },
+    [getValidToken],
+  )
+
+  const refreshWorkspaceData = useCallback(async () => {
+    if (!isApiMode) return
+    if (!supabaseAuthClient.hasValidOrRefreshableSession()) {
+      setIsAuthenticated(false)
+      clearApiState()
+      return
+    }
+    setIsLoadingData(true)
+    setDataError(null)
+    try {
+      await wakeBackendHealth()
+      const [
+        remoteProfile,
+        remoteCategories,
+        remoteTags,
+        remoteFolders,
+        remoteDocs,
+        remoteReminders,
+        remoteBackups,
+        remoteActivity,
+      ] = await runWithAuth((token) =>
+        Promise.all([
+          docbackApi.getProfile(token),
+          docbackApi.listCategories(token),
+          docbackApi.listTags(token),
+          docbackApi.listFolders(token),
+          docbackApi.listDocuments(token, { size: 100 }),
+          docbackApi.listReminders(token),
+          docbackApi.listBackups(token),
+          docbackApi.listActivity(token, 0, 50),
+        ]),
+      )
+
+      const mappedProfile = mapBackendProfile(remoteProfile)
+      setProfile(mappedProfile.profile)
+      setNotificationPrefs(mappedProfile.prefs)
+      setCategories(remoteCategories.map(mapBackendCategory))
+      setTags(remoteTags.map(mapBackendTag))
+      setFolders(remoteFolders.map(mapBackendFolder))
+      setDocuments(remoteDocs.items.map(mapBackendDocument))
+      setReminders(remoteReminders.map(mapBackendReminder))
+      setBackups(remoteBackups.map(mapBackendBackup))
+      setActivityLogs(remoteActivity.items.map(mapBackendActivity))
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unable to load workspace from backend.'
+      setDataError(message)
+      handleApiFailure(error, 'Failed to sync workspace')
+    } finally {
+      setIsLoadingData(false)
+    }
+  }, [clearApiState, handleApiFailure, runWithAuth])
+
+  useEffect(() => {
+    if (!isApiMode || !isAuthenticated) return
+    const timer = window.setTimeout(() => {
+      void refreshWorkspaceData()
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [isAuthenticated, refreshWorkspaceData])
 
   const loginDemo = useCallback(
     (email?: string) => {
@@ -215,26 +501,126 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [pushToast],
   )
 
+  const loginApi = useCallback(
+    async (email: string, password: string) => {
+      await supabaseAuthClient.signInWithPassword(email, password)
+      setIsAuthenticated(true)
+      pushToast({
+        title: 'Signed in',
+        description: 'Connected cleanly to your DocBack account.',
+        variant: 'success',
+      })
+    },
+    [pushToast],
+  )
+
+  const registerApi = useCallback(
+    async (
+      fullName: string,
+      email: string,
+      password: string,
+    ): Promise<{ requiresEmailConfirmation: boolean }> => {
+      const session = await supabaseAuthClient.signUp(fullName, email, password)
+      if (!session) {
+        pushToast({
+          title: 'Account created',
+          description: 'Please confirm your email address before signing in.',
+          variant: 'success',
+        })
+        return { requiresEmailConfirmation: true }
+      }
+      setIsAuthenticated(true)
+      pushToast({
+        title: 'Account created',
+        description: `Welcome to DocBack, ${fullName}.`,
+        variant: 'success',
+      })
+      return { requiresEmailConfirmation: false }
+    },
+    [pushToast],
+  )
+
   const logoutDemo = useCallback(() => {
+    if (isApiMode) {
+      const session = supabaseAuthClient.getStoredSession()
+      void supabaseAuthClient.signOut(session?.accessToken)
+      setIsAuthenticated(false)
+      clearApiState()
+      pushToast({
+        title: 'Signed out',
+        description: 'Your Supabase session has been closed.',
+        variant: 'default',
+      })
+      return
+    }
     setIsAuthenticated(false)
     pushToast({
       title: 'Signed out',
       description: 'You have been logged out of the DocBack demo session.',
       variant: 'default',
     })
-  }, [pushToast])
+  }, [clearApiState, pushToast])
+
+  const resolveCategoryId = useCallback(
+    (categoryName: string): string | undefined => {
+      const exact = categories.find(
+        (c) => c.name.toLowerCase() === categoryName.toLowerCase(),
+      )
+      return exact?.id ?? categories[0]?.id
+    },
+    [categories],
+  )
 
   const addDocument = useCallback(
-    (input: AddDocumentInput): DocumentItem => {
+    async (input: AddDocumentInput): Promise<DocumentItem> => {
+      if (isApiMode) {
+        if (!input.rawFile) {
+          throw new Error('A real File object is required when uploading in API mode.')
+        }
+        const token = await getValidToken()
+        const categoryId = resolveCategoryId(input.category)
+        if (!categoryId) {
+          throw new Error('No document categories available from backend.')
+        }
+        try {
+          const uploaded = await docbackApi.uploadDocument(token, {
+            file: input.rawFile,
+            title: input.title.trim(),
+            categoryId,
+            folderId: input.folderId,
+            issueDate: input.issueDate,
+            expiryDate: input.expiryDate,
+            description: input.description,
+            tagIds: input.tagIds,
+          })
+          const mapped = mapBackendDocument(uploaded)
+          setDocuments((prev) => [mapped, ...prev])
+          pushToast({
+            title: 'Document uploaded',
+            description: `"${mapped.title}" stored securely in private storage.`,
+            variant: 'success',
+          })
+          void refreshWorkspaceData()
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Document upload failed')
+          throw error
+        }
+      }
+
+      const selectedTags = input.tagIds?.length
+        ? tags.filter((t) => input.tagIds?.includes(t.id))
+        : []
       const now = new Date().toISOString()
       const created: DocumentItem = {
-        id: `doc-${Date.now()}`,
+        id: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: input.title.trim(),
         fileName: input.fileName,
         fileType: input.fileType,
         fileSizeBytes: input.fileSizeBytes,
         category: input.category,
         folderId: input.folderId,
+        tags: selectedTags,
         uploadDate: now,
         issueDate: input.issueDate || undefined,
         expiryDate: input.expiryDate || undefined,
@@ -254,10 +640,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
             { label: 'Expiry Date', value: input.expiryDate || 'No expiry set' },
           ],
           notes:
-            'This file was added via frontend simulation. Connect the Spring Boot API in Phase 2 for persistent cloud storage.',
+            'This file was added via frontend simulation. Enable API mode to store in Supabase private storage.',
         },
       }
       setDocuments((prev) => [created, ...prev])
+      recordActivity(
+        'document',
+        'document.uploaded',
+        `Uploaded "${created.title}" (${created.fileName})`,
+        created.id,
+      )
       pushToast({
         title: 'Document added (Simulated Upload)',
         description: `"${created.title}" is now available in your local document library.`,
@@ -265,11 +657,47 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [pushToast],
+    [
+      getValidToken,
+      handleApiFailure,
+      pushToast,
+      recordActivity,
+      refreshWorkspaceData,
+      resolveCategoryId,
+      tags,
+    ],
   )
 
   const updateDocument = useCallback(
-    (id: string, input: UpdateDocumentInput) => {
+    async (id: string, input: UpdateDocumentInput) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        const categoryId = resolveCategoryId(input.category)
+        try {
+          const updated = await docbackApi.updateDocument(token, id, {
+            title: input.title.trim(),
+            categoryId,
+            folderId: input.folderId ?? undefined,
+            clearFolder: input.folderId === null,
+            issueDate: input.issueDate || undefined,
+            clearIssueDate: !input.issueDate,
+            expiryDate: input.expiryDate || undefined,
+            clearExpiryDate: !input.expiryDate,
+            description: input.description ?? '',
+          })
+          const mapped = mapBackendDocument(updated)
+          setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
+          pushToast({
+            title: 'Document updated',
+            description: 'Changes saved to backend.',
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update document')
+        }
+        return
+      }
+
       setDocuments((prev) =>
         prev.map((doc) =>
           doc.id === id
@@ -291,13 +719,31 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast, resolveCategoryId],
   )
 
   const renameDocument = useCallback(
-    (id: string, newTitle: string) => {
+    async (id: string, newTitle: string) => {
       const trimmed = newTitle.trim()
       if (!trimmed) return
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateDocument(token, id, { title: trimmed })
+          const mapped = mapBackendDocument(updated)
+          setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
+          pushToast({
+            title: 'Document renamed',
+            description: `Renamed to "${trimmed}".`,
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to rename document')
+        }
+        return
+      }
+
       setDocuments((prev) =>
         prev.map((doc) => (doc.id === id ? { ...doc, title: trimmed } : doc)),
       )
@@ -307,11 +753,34 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast],
   )
 
   const moveDocument = useCallback(
-    (id: string, folderId: string | null) => {
+    async (id: string, folderId: string | null) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateDocument(token, id, {
+            folderId: folderId ?? undefined,
+            clearFolder: folderId === null,
+          })
+          const mapped = mapBackendDocument(updated)
+          setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
+          const targetFolder = folders.find((f) => f.id === folderId)
+          pushToast({
+            title: 'Document moved',
+            description: targetFolder
+              ? `Moved to "${targetFolder.name}".`
+              : 'Moved to Unfiled Root.',
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to move document')
+        }
+        return
+      }
+
       setDocuments((prev) => prev.map((doc) => (doc.id === id ? { ...doc, folderId } : doc)))
       const targetFolder = folders.find((f) => f.id === folderId)
       pushToast({
@@ -322,40 +791,154 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [folders, pushToast],
+    [folders, getValidToken, handleApiFailure, pushToast],
+  )
+
+  const setDocumentTags = useCallback(
+    async (id: string, tagIds: string[]) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.replaceDocumentTags(token, id, tagIds)
+          const mapped = mapBackendDocument(updated)
+          setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
+          pushToast({
+            title: 'Tags updated',
+            description: 'Document tags saved.',
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update document tags')
+          throw error
+        }
+        return
+      }
+
+      const nextTags = tags.filter((t) => tagIds.includes(t.id))
+      setDocuments((prev) => prev.map((doc) => (doc.id === id ? { ...doc, tags: nextTags } : doc)))
+      pushToast({
+        title: 'Tags updated',
+        description: 'Document tags updated in local workspace.',
+        variant: 'success',
+      })
+    },
+    [getValidToken, handleApiFailure, pushToast, tags],
   )
 
   const deleteDocument = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const target = documents.find((d) => d.id === id)
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          await docbackApi.deleteDocument(token, id)
+          setDocuments((prev) => prev.filter((doc) => doc.id !== id))
+          setReminders((prev) =>
+            prev.map((rem) =>
+              rem.linkedDocumentId === id ? { ...rem, linkedDocumentId: null } : rem,
+            ),
+          )
+          pushToast({
+            title: 'Document deleted',
+            description: target ? `"${target.title}" deleted.` : undefined,
+            variant: 'default',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to delete document')
+        }
+        return
+      }
+
       setDocuments((prev) => prev.filter((doc) => doc.id !== id))
       setReminders((prev) =>
         prev.map((rem) =>
           rem.linkedDocumentId === id ? { ...rem, linkedDocumentId: null } : rem,
         ),
       )
+      if (target) {
+        recordActivity(
+          'document',
+          'document.deleted',
+          `Deleted document "${target.title}"`,
+          id,
+        )
+      }
       pushToast({
         title: 'Document deleted',
         description: target ? `"${target.title}" removed from demo library.` : undefined,
         variant: 'default',
       })
     },
-    [documents, pushToast],
+    [documents, getValidToken, handleApiFailure, pushToast, recordActivity],
+  )
+
+  const getDocumentSignedUrl = useCallback(
+    async (docId: string): Promise<string | null> => {
+      if (!isApiMode) return null
+      const token = await getValidToken()
+      try {
+        const signed = await docbackApi.createDownloadLink(token, docId)
+        return signed.signedUrl
+      } catch (error) {
+        handleApiFailure(error, 'Failed to generate download link')
+        return null
+      }
+    },
+    [getValidToken, handleApiFailure],
   )
 
   const simulateDownloadDocument = useCallback(
-    (doc: DocumentItem) => {
+    async (doc: DocumentItem) => {
+      if (isApiMode) {
+        const signedUrl = await getDocumentSignedUrl(doc.id)
+        if (signedUrl) {
+          window.open(signedUrl, '_blank', 'noopener,noreferrer')
+          pushToast({
+            title: 'Signed download link opened',
+            description: `Temporary secure URL issued for "${doc.fileName}".`,
+            variant: 'success',
+          })
+        }
+        return
+      }
+
       pushToast({
         title: 'Simulated download started',
         description: `Mock download for "${doc.fileName}" (Phase 1 frontend demo — no remote file transfer).`,
         variant: 'default',
       })
     },
-    [pushToast],
+    [getDocumentSignedUrl, pushToast],
   )
 
   const createFolder = useCallback(
-    (name: string, description?: string, color: FolderItem['color'] = 'blue'): FolderItem => {
+    async (
+      name: string,
+      description?: string,
+      color: FolderItem['color'] = 'blue',
+    ): Promise<FolderItem> => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const created = await docbackApi.createFolder(token, {
+            name: name.trim(),
+            description: description?.trim() || undefined,
+            color,
+          })
+          const mapped = mapBackendFolder(created)
+          setFolders((prev) => [mapped, ...prev])
+          pushToast({
+            title: 'Folder created',
+            description: `"${mapped.name}" is ready for your documents.`,
+            variant: 'success',
+          })
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Failed to create folder')
+          throw error
+        }
+      }
+
       const now = new Date().toISOString()
       const created: FolderItem = {
         id: `fld-${Date.now()}`,
@@ -366,6 +949,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         updatedAt: now,
       }
       setFolders((prev) => [created, ...prev])
+      recordActivity('folder', 'folder.created', `Created folder "${created.name}"`, created.id)
       pushToast({
         title: 'Folder created',
         description: `"${created.name}" is ready for your documents.`,
@@ -373,13 +957,31 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast, recordActivity],
   )
 
   const renameFolder = useCallback(
-    (id: string, newName: string) => {
+    async (id: string, newName: string) => {
       const trimmed = newName.trim()
       if (!trimmed) return
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateFolder(token, id, { name: trimmed })
+          const mapped = mapBackendFolder(updated)
+          setFolders((prev) => prev.map((f) => (f.id === id ? mapped : f)))
+          pushToast({
+            title: 'Folder renamed',
+            description: `Updated folder name to "${trimmed}".`,
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to rename folder')
+        }
+        return
+      }
+
       setFolders((prev) =>
         prev.map((folder) =>
           folder.id === id
@@ -393,12 +995,33 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast],
   )
 
   const deleteFolder = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const target = folders.find((f) => f.id === id)
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          await docbackApi.deleteFolder(token, id)
+          setFolders((prev) => prev.filter((f) => f.id !== id))
+          setDocuments((prev) =>
+            prev.map((doc) => (doc.folderId === id ? { ...doc, folderId: null } : doc)),
+          )
+          pushToast({
+            title: 'Folder deleted',
+            description: target
+              ? `"${target.name}" removed. Documents inside were moved to Unfiled.`
+              : undefined,
+            variant: 'default',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to delete folder')
+        }
+        return
+      }
+
       setFolders((prev) => prev.filter((f) => f.id !== id))
       setDocuments((prev) =>
         prev.map((doc) => (doc.folderId === id ? { ...doc, folderId: null } : doc)),
@@ -411,11 +1034,328 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [folders, pushToast],
+    [folders, getValidToken, handleApiFailure, pushToast],
+  )
+
+  const createCategory = useCallback(
+    async (name: string, description?: string): Promise<CategoryItem> => {
+      const trimmed = name.trim()
+      if (!trimmed) {
+        throw new Error('Category name is required.')
+      }
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const created = await docbackApi.createCategory(token, {
+            name: trimmed,
+            description: description?.trim() || undefined,
+          })
+          const mapped = mapBackendCategory(created)
+          setCategories((prev) => [...prev, mapped])
+          pushToast({
+            title: 'Category created',
+            description: `"${mapped.name}" is now available when organizing documents.`,
+            variant: 'success',
+          })
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Failed to create category')
+          throw error
+        }
+      }
+
+      const duplicate = categories.some(
+        (c) => c.name.toLowerCase() === trimmed.toLowerCase(),
+      )
+      if (duplicate) {
+        pushToast({
+          title: 'Category already exists',
+          description: `A category named "${trimmed}" already exists.`,
+          variant: 'warning',
+        })
+        throw new Error(`Category "${trimmed}" already exists.`)
+      }
+
+      const slug = trimmed
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+      const created: CategoryItem = {
+        id: `cat-${Date.now()}`,
+        name: trimmed,
+        slug: slug || `cat-${Date.now()}`,
+        description: description?.trim() || 'Custom student document category.',
+        system: false,
+      }
+      setCategories((prev) => [...prev, created])
+      recordActivity('category', 'category.created', `Created category "${created.name}"`, created.id)
+      pushToast({
+        title: 'Category created',
+        description: `"${created.name}" added to your workspace categories.`,
+        variant: 'success',
+      })
+      return created
+    },
+    [categories, getValidToken, handleApiFailure, pushToast, recordActivity],
+  )
+
+  const deleteCategory = useCallback(
+    async (id: string) => {
+      const target = categories.find((c) => c.id === id)
+      if (target?.system) {
+        const msg = 'System categories cannot be deleted.'
+        pushToast({ title: 'Protected category', description: msg, variant: 'warning' })
+        throw new Error(msg)
+      }
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          await docbackApi.deleteCategory(token, id)
+          await refreshWorkspaceData()
+          pushToast({
+            title: 'Category deleted',
+            description: target
+              ? `"${target.name}" removed. Documents were safely reassigned to "Others".`
+              : 'Custom category removed. Documents reassigned to "Others".',
+            variant: 'default',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to delete category')
+          throw error
+        }
+        return
+      }
+
+      setCategories((prev) => prev.filter((c) => c.id !== id))
+      if (target) {
+        setDocuments((prev) =>
+          prev.map((doc) =>
+            doc.category === target.name ? { ...doc, category: 'Others' } : doc,
+          ),
+        )
+        recordActivity(
+          'category',
+          'category.deleted',
+          `Deleted category "${target.name}" (reassigned documents to Others)`,
+          id,
+        )
+      }
+      pushToast({
+        title: 'Category deleted',
+        description: target
+          ? `"${target.name}" removed. Documents moved to "Others".`
+          : undefined,
+        variant: 'default',
+      })
+    },
+    [categories, getValidToken, handleApiFailure, pushToast, recordActivity, refreshWorkspaceData],
+  )
+
+  const createTag = useCallback(
+    async (name: string, color: TagColor = 'slate'): Promise<TagItem> => {
+      const trimmed = name.trim()
+      if (!trimmed) {
+        throw new Error('Tag name is required.')
+      }
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const created = await docbackApi.createTag(token, { name: trimmed, color })
+          const mapped = mapBackendTag(created)
+          setTags((prev) => [...prev, mapped].sort((a, b) => a.name.localeCompare(b.name)))
+          pushToast({
+            title: 'Tag created',
+            description: `"${mapped.name}" is ready to tag documents.`,
+            variant: 'success',
+          })
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Failed to create tag')
+          throw error
+        }
+      }
+
+      if (tags.some((t) => t.name.toLowerCase() === trimmed.toLowerCase())) {
+        throw new Error(`Tag "${trimmed}" already exists.`)
+      }
+      const now = new Date().toISOString()
+      const created: TagItem = {
+        id: `tag-${Date.now()}`,
+        name: trimmed,
+        color,
+        documentCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      }
+      setTags((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)))
+      recordActivity('tag', 'tag.created', `Created tag "${created.name}"`, created.id)
+      pushToast({
+        title: 'Tag created',
+        description: `"${created.name}" added to your workspace tags.`,
+        variant: 'success',
+      })
+      return created
+    },
+    [getValidToken, handleApiFailure, pushToast, recordActivity, tags],
+  )
+
+  const updateTag = useCallback(
+    async (id: string, input: { name?: string; color?: TagColor }) => {
+      const trimmedName = input.name?.trim()
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateTag(token, id, {
+            name: trimmedName,
+            color: input.color,
+          })
+          const mapped = mapBackendTag(updated)
+          setTags((prev) =>
+            prev.map((t) => (t.id === id ? mapped : t)).sort((a, b) => a.name.localeCompare(b.name)),
+          )
+          setDocuments((prev) =>
+            prev.map((doc) =>
+              doc.tags?.some((t) => t.id === id)
+                ? {
+                    ...doc,
+                    tags: doc.tags.map((t) =>
+                      t.id === id ? { ...t, name: mapped.name, color: mapped.color } : t,
+                    ),
+                  }
+                : doc,
+            ),
+          )
+          pushToast({
+            title: 'Tag updated',
+            description: `"${mapped.name}" saved.`,
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update tag')
+          throw error
+        }
+        return
+      }
+
+      if (
+        trimmedName &&
+        tags.some((t) => t.id !== id && t.name.toLowerCase() === trimmedName.toLowerCase())
+      ) {
+        throw new Error(`Tag "${trimmedName}" already exists.`)
+      }
+      setTags((prev) =>
+        prev
+          .map((t) =>
+            t.id === id
+              ? {
+                  ...t,
+                  name: trimmedName || t.name,
+                  color: input.color ?? t.color,
+                  updatedAt: new Date().toISOString(),
+                }
+              : t,
+          )
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      )
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.tags?.some((t) => t.id === id)
+            ? {
+                ...doc,
+                tags: doc.tags.map((t) =>
+                  t.id === id
+                    ? {
+                        ...t,
+                        name: trimmedName || t.name,
+                        color: input.color ?? t.color,
+                      }
+                    : t,
+                ),
+              }
+            : doc,
+        ),
+      )
+      pushToast({
+        title: 'Tag updated',
+        description: 'Tag changes saved in local workspace.',
+        variant: 'success',
+      })
+    },
+    [getValidToken, handleApiFailure, pushToast, tags],
+  )
+
+  const deleteTag = useCallback(
+    async (id: string) => {
+      const target = tags.find((t) => t.id === id)
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          await docbackApi.deleteTag(token, id)
+          setTags((prev) => prev.filter((t) => t.id !== id))
+          setDocuments((prev) =>
+            prev.map((doc) =>
+              doc.tags ? { ...doc, tags: doc.tags.filter((t) => t.id !== id) } : doc,
+            ),
+          )
+          pushToast({
+            title: 'Tag deleted',
+            description: target ? `"${target.name}" removed from documents.` : undefined,
+            variant: 'default',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to delete tag')
+          throw error
+        }
+        return
+      }
+
+      setTags((prev) => prev.filter((t) => t.id !== id))
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.tags ? { ...doc, tags: doc.tags.filter((t) => t.id !== id) } : doc,
+        ),
+      )
+      if (target) {
+        recordActivity('tag', 'tag.deleted', `Deleted tag "${target.name}"`, id)
+      }
+      pushToast({
+        title: 'Tag deleted',
+        description: target ? `"${target.name}" removed from documents.` : undefined,
+        variant: 'default',
+      })
+    },
+    [getValidToken, handleApiFailure, pushToast, recordActivity, tags],
   )
 
   const addReminder = useCallback(
-    (input: AddReminderInput): ReminderItem => {
+    async (input: AddReminderInput): Promise<ReminderItem> => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const created = await docbackApi.createReminder(token, {
+            title: input.title.trim(),
+            reminderType: input.type,
+            dueAt: input.dueAt,
+            documentId: input.linkedDocumentId,
+            notes: input.notes?.trim() || undefined,
+          })
+          const mapped = mapBackendReminder(created)
+          setReminders((prev) => [mapped, ...prev])
+          pushToast({
+            title: 'Reminder created',
+            description: `"${mapped.title}" added to your schedule.`,
+            variant: 'success',
+          })
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Failed to create reminder')
+          throw error
+        }
+      }
+
       const created: ReminderItem = {
         id: `rem-${Date.now()}`,
         title: input.title.trim(),
@@ -426,6 +1366,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         notes: input.notes?.trim() || undefined,
       }
       setReminders((prev) => [created, ...prev])
+      recordActivity(
+        'reminder',
+        'reminder.created',
+        `Scheduled reminder "${created.title}"`,
+        created.id,
+      )
       pushToast({
         title: 'Reminder created',
         description: `"${created.title}" added to your schedule.`,
@@ -433,28 +1379,140 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast, recordActivity],
   )
 
-  const toggleReminderCompleted = useCallback((id: string) => {
-    setReminders((prev) =>
-      prev.map((rem) => (rem.id === id ? { ...rem, completed: !rem.completed } : rem)),
-    )
-  }, [])
+  const updateReminder = useCallback(
+    async (id: string, input: UpdateReminderInput) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateReminder(token, id, {
+            title: input.title.trim(),
+            reminderType: input.type,
+            dueAt: input.dueAt,
+            documentId: input.linkedDocumentId ?? undefined,
+            clearDocument: input.linkedDocumentId === null,
+            notes: input.notes?.trim() ?? '',
+          })
+          const mapped = mapBackendReminder(updated)
+          setReminders((prev) => prev.map((r) => (r.id === id ? mapped : r)))
+          pushToast({
+            title: 'Reminder updated',
+            description: `"${mapped.title}" saved.`,
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update reminder')
+        }
+        return
+      }
+
+      setReminders((prev) =>
+        prev.map((rem) =>
+          rem.id === id
+            ? {
+                ...rem,
+                title: input.title.trim(),
+                type: input.type,
+                dueAt: input.dueAt,
+                linkedDocumentId: input.linkedDocumentId,
+                notes: input.notes?.trim() || undefined,
+              }
+            : rem,
+        ),
+      )
+      recordActivity(
+        'reminder',
+        'reminder.updated',
+        `Updated reminder "${input.title.trim()}"`,
+        id,
+      )
+      pushToast({
+        title: 'Reminder updated',
+        description: `"${input.title.trim()}" saved.`,
+        variant: 'success',
+      })
+    },
+    [getValidToken, handleApiFailure, pushToast, recordActivity],
+  )
+
+  const toggleReminderCompleted = useCallback(
+    async (id: string) => {
+      const target = reminders.find((r) => r.id === id)
+      if (!target) return
+      const nextCompleted = !target.completed
+
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const updated = await docbackApi.updateReminder(token, id, {
+            completed: nextCompleted,
+          })
+          const mapped = mapBackendReminder(updated)
+          setReminders((prev) => prev.map((r) => (r.id === id ? mapped : r)))
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update reminder status')
+        }
+        return
+      }
+
+      setReminders((prev) =>
+        prev.map((rem) => (rem.id === id ? { ...rem, completed: nextCompleted } : rem)),
+      )
+    },
+    [getValidToken, handleApiFailure, reminders],
+  )
 
   const deleteReminder = useCallback(
-    (id: string) => {
+    async (id: string) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          await docbackApi.deleteReminder(token, id)
+          setReminders((prev) => prev.filter((rem) => rem.id !== id))
+          pushToast({
+            title: 'Reminder deleted',
+            variant: 'default',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to delete reminder')
+        }
+        return
+      }
+
       setReminders((prev) => prev.filter((rem) => rem.id !== id))
       pushToast({
         title: 'Reminder deleted',
         variant: 'default',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast],
   )
 
   const createSimulatedBackup = useCallback(
-    (customName?: string): BackupRecord => {
+    async (customName?: string): Promise<BackupRecord> => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const created = await docbackApi.createBackup(
+            token,
+            customName?.trim() || undefined,
+          )
+          const mapped = mapBackendBackup(created)
+          setBackups((prev) => [mapped, ...prev])
+          pushToast({
+            title: 'Backup archive created',
+            description: `"${mapped.name}" ZIP stored in private backups bucket.`,
+            variant: 'success',
+          })
+          return mapped
+        } catch (error) {
+          handleApiFailure(error, 'Backup creation failed')
+          throw error
+        }
+      }
+
       const totalSizeBytes = documents.reduce((sum, doc) => sum + doc.fileSizeBytes, 0)
       const now = new Date()
       const label =
@@ -475,6 +1533,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         format: 'ZIP Archive (Demo)',
       }
       setBackups((prev) => [record, ...prev])
+      recordActivity(
+        'backup',
+        'backup.simulated',
+        `Created simulated backup "${record.name}"`,
+        record.id,
+      )
       pushToast({
         title: 'Simulated backup recorded',
         description:
@@ -483,36 +1547,170 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return record
     },
-    [documents, folders.length, pushToast],
+    [documents, folders.length, getValidToken, handleApiFailure, pushToast, recordActivity],
   )
 
   const simulateDownloadBackup = useCallback(
-    (backup: BackupRecord) => {
+    async (backup: BackupRecord) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const signed = await docbackApi.createBackupDownloadLink(token, backup.id)
+          window.open(signed.signedUrl, '_blank', 'noopener,noreferrer')
+          pushToast({
+            title: 'Backup download ready',
+            description: `Signed ZIP download link opened for "${signed.fileName}".`,
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Backup download failed')
+        }
+        return
+      }
+
       pushToast({
         title: 'Backup download simulated',
         description: `Demo action for "${backup.name}". Real archive downloads require backend integration.`,
         variant: 'default',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast],
+  )
+
+  const restoreBackupArchive = useCallback(
+    async (
+      backup: BackupRecord,
+      onConflict: RestoreConflictMode = 'SKIP',
+    ): Promise<BackupRestoreSummary> => {
+      if (!isApiMode) {
+        setBackups((prev) =>
+          prev.map((b) => (b.id === backup.id ? { ...b, status: 'Restored (Simulated)' } : b)),
+        )
+        pushToast({
+          title: 'Simulated restore completed',
+          description: `Demo restore previewed from "${backup.name}". Local workspace preserved.`,
+          variant: 'warning',
+        })
+        return {
+          backupId: backup.id,
+          backupName: backup.name,
+          manifestVersion: 'demo',
+          conflictMode: onConflict,
+          categoriesRestored: 0,
+          categoriesSkipped: 0,
+          foldersRestored: 0,
+          foldersSkipped: 0,
+          documentsRestored: 0,
+          documentsSkipped: backup.documentCount,
+          bytesRestored: 0,
+          skippedDocumentTitles: [],
+          restoredAt: new Date().toISOString(),
+        }
+      }
+
+      const token = await getValidToken()
+      try {
+        const result = await docbackApi.restoreBackup(token, backup.id, onConflict)
+        await refreshWorkspaceData()
+        pushToast({
+          title: 'Backup restored',
+          description: `Restored ${result.documentsRestored} document(s), ${result.foldersRestored} folder(s), and skipped ${result.documentsSkipped} existing document(s).`,
+          variant: 'success',
+        })
+        return result
+      } catch (error) {
+        handleApiFailure(error, 'Backup restoration failed')
+        throw error
+      }
+    },
+    [getValidToken, handleApiFailure, pushToast, refreshWorkspaceData],
   )
 
   const simulateRestoreBackup = useCallback(
-    (backup: BackupRecord) => {
-      setBackups((prev) =>
-        prev.map((b) => (b.id === backup.id ? { ...b, status: 'Restored (Simulated)' } : b)),
-      )
-      pushToast({
-        title: 'Simulated restore completed',
-        description: `Demo restore previewed from "${backup.name}". Local workspace preserved.`,
-        variant: 'warning',
-      })
+    async (backup: BackupRecord) => {
+      await restoreBackupArchive(backup, 'SKIP')
     },
-    [pushToast],
+    [restoreBackupArchive],
+  )
+
+  const validateBackupArchive = useCallback(
+    async (backup: BackupRecord): Promise<number> => {
+      if (!isApiMode) {
+        return backup.documentCount
+      }
+      const token = await getValidToken()
+      try {
+        const validation = await docbackApi.validateBackupRestore(token, backup.id)
+        setBackups((prev) =>
+          prev.map((b) =>
+            b.id === backup.id ? { ...b, status: 'Validated (Ready)' } : b,
+          ),
+        )
+        pushToast({
+          title: 'Archive integrity verified',
+          description: `Manifest ${validation.manifestVersion} valid (${validation.fileCount} archived files verified).`,
+          variant: 'success',
+        })
+        return validation.fileCount
+      } catch (error) {
+        handleApiFailure(error, 'Archive validation failed')
+        throw error
+      }
+    },
+    [getValidToken, handleApiFailure, pushToast],
+  )
+
+  const restoreBackupFromZipFile = useCallback(
+    async (
+      file: File,
+      onConflict: RestoreConflictMode = 'SKIP',
+    ): Promise<BackupRestoreSummary> => {
+      if (!isApiMode) {
+        throw new Error('ZIP file restoration requires API mode (VITE_DATA_MODE=api).')
+      }
+      const token = await getValidToken()
+      try {
+        const result = await docbackApi.restoreUploadedBackup(token, file, onConflict)
+        await refreshWorkspaceData()
+        pushToast({
+          title: 'ZIP archive restored',
+          description: `Restored ${result.documentsRestored} document(s), ${result.foldersRestored} folder(s), and skipped ${result.documentsSkipped} existing document(s).`,
+          variant: 'success',
+        })
+        return result
+      } catch (error) {
+        handleApiFailure(error, 'ZIP archive restoration failed')
+        throw error
+      }
+    },
+    [getValidToken, handleApiFailure, pushToast, refreshWorkspaceData],
   )
 
   const updateProfile = useCallback(
-    (updated: Omit<StudentProfile, 'avatarInitials'>) => {
+    async (updated: Omit<StudentProfile, 'avatarInitials'>) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const saved = await docbackApi.updateProfile(token, {
+            fullName: updated.fullName,
+            educationLevel: updated.educationLevel,
+            institution: updated.institution,
+            academicYear: updated.academicYear,
+            studentIdLabel: updated.studentIdLabel,
+          })
+          const mapped = mapBackendProfile(saved)
+          setProfile(mapped.profile)
+          pushToast({
+            title: 'Profile updated',
+            description: 'Student profile saved to backend.',
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update profile')
+        }
+        return
+      }
+
       setProfile({
         ...updated,
         avatarInitials: createInitials(updated.fullName),
@@ -523,11 +1721,35 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [getValidToken, handleApiFailure, pushToast],
   )
 
   const updateNotificationPrefs = useCallback(
-    (prefs: NotificationPreferences) => {
+    async (prefs: NotificationPreferences) => {
+      if (isApiMode) {
+        const token = await getValidToken()
+        try {
+          const saved = await docbackApi.updateProfile(token, {
+            fullName: profile.fullName || 'DocBack Student',
+            educationLevel: profile.educationLevel,
+            institution: profile.institution,
+            academicYear: profile.academicYear,
+            studentIdLabel: profile.studentIdLabel,
+            notificationPreferences: { ...prefs },
+          })
+          const mapped = mapBackendProfile(saved)
+          setNotificationPrefs(mapped.prefs)
+          pushToast({
+            title: 'Preferences updated',
+            description: 'Notification settings saved to backend.',
+            variant: 'success',
+          })
+        } catch (error) {
+          handleApiFailure(error, 'Failed to update notification settings')
+        }
+        return
+      }
+
       setNotificationPrefs(prefs)
       pushToast({
         title: 'Preferences updated',
@@ -535,7 +1757,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [
+      getValidToken,
+      handleApiFailure,
+      profile.academicYear,
+      profile.educationLevel,
+      profile.fullName,
+      profile.institution,
+      profile.studentIdLabel,
+      pushToast,
+    ],
   )
 
   const markAllNotificationsRead = useCallback(() => {
@@ -543,54 +1774,87 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const resetDemoWorkspace = useCallback(() => {
+    if (isApiMode) {
+      void refreshWorkspaceData()
+      pushToast({
+        title: 'Workspace refreshed',
+        description: 'Reloaded live workspace data from the backend API.',
+        variant: 'default',
+      })
+      return
+    }
     storageService.resetDemoData()
     setDocuments(INITIAL_DOCUMENTS)
     setFolders(INITIAL_FOLDERS)
+    setCategories(storageService.getCategories())
+    setTags(storageService.getTags())
     setReminders(INITIAL_REMINDERS)
     setBackups(INITIAL_BACKUPS)
     setProfile(INITIAL_PROFILE)
     setNotificationPrefs(INITIAL_NOTIFICATION_PREFS)
     setNotifications(INITIAL_NOTIFICATIONS)
+    setActivityLogs(INITIAL_ACTIVITY_LOGS)
     pushToast({
       title: 'Demo workspace reset',
       description: 'Restored default sample student documents, folders, and reminders.',
       variant: 'default',
     })
-  }, [pushToast])
+  }, [pushToast, refreshWorkspaceData])
 
   const value = useMemo<AppStateContextValue>(
     () => ({
+      dataMode: appEnv.dataMode,
       isAuthenticated,
+      isLoadingData,
+      isWakingBackend,
+      dataError,
       documents,
       folders,
+      categories,
+      tags,
       reminders,
       backups,
       profile,
       notificationPrefs,
       notifications,
+      activityLogs,
       globalSearch,
       toasts,
       setGlobalSearch,
       pushToast,
       dismissToast,
+      refreshWorkspaceData,
       loginDemo,
       registerDemo,
+      loginApi,
+      registerApi,
       logoutDemo,
       addDocument,
       updateDocument,
       renameDocument,
       moveDocument,
+      setDocumentTags,
       deleteDocument,
       simulateDownloadDocument,
+      getDocumentSignedUrl,
       createFolder,
       renameFolder,
       deleteFolder,
+      createCategory,
+      deleteCategory,
+      createTag,
+      updateTag,
+      deleteTag,
       addReminder,
+      updateReminder,
       toggleReminderCompleted,
       deleteReminder,
       createSimulatedBackup,
       simulateDownloadBackup,
       simulateRestoreBackup,
+      validateBackupArchive,
+      restoreBackupArchive,
+      restoreBackupFromZipFile,
       updateProfile,
       updateNotificationPrefs,
       markAllNotificationsRead,
@@ -598,35 +1862,55 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }),
     [
       isAuthenticated,
+      isLoadingData,
+      isWakingBackend,
+      dataError,
       documents,
       folders,
+      categories,
+      tags,
       reminders,
       backups,
       profile,
       notificationPrefs,
       notifications,
+      activityLogs,
       globalSearch,
       toasts,
       pushToast,
       dismissToast,
+      refreshWorkspaceData,
       loginDemo,
       registerDemo,
+      loginApi,
+      registerApi,
       logoutDemo,
       addDocument,
       updateDocument,
       renameDocument,
       moveDocument,
+      setDocumentTags,
       deleteDocument,
       simulateDownloadDocument,
+      getDocumentSignedUrl,
       createFolder,
       renameFolder,
       deleteFolder,
+      createCategory,
+      deleteCategory,
+      createTag,
+      updateTag,
+      deleteTag,
       addReminder,
+      updateReminder,
       toggleReminderCompleted,
       deleteReminder,
       createSimulatedBackup,
       simulateDownloadBackup,
       simulateRestoreBackup,
+      validateBackupArchive,
+      restoreBackupArchive,
+      restoreBackupFromZipFile,
       updateProfile,
       updateNotificationPrefs,
       markAllNotificationsRead,
@@ -635,12 +1919,4 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   )
 
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>
-}
-
-export function useAppState(): AppStateContextValue {
-  const context = useContext(AppStateContext)
-  if (!context) {
-    throw new Error('useAppState must be used within an AppStateProvider')
-  }
-  return context
 }

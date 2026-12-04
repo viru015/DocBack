@@ -1,10 +1,32 @@
-export type DocumentCategory =
+export type SystemDocumentCategory =
   | 'Academic'
   | 'Identity'
   | 'Certificates'
   | 'Career'
   | 'Financial'
   | 'Others'
+
+export type DocumentCategory = SystemDocumentCategory | (string & {})
+
+export interface CategoryItem {
+  id: string
+  name: string
+  slug: string
+  description?: string
+  system: boolean
+  documentCount?: number
+}
+
+export type TagColor = 'blue' | 'teal' | 'indigo' | 'amber' | 'slate'
+
+export interface TagItem {
+  id: string
+  name: string
+  color: TagColor
+  documentCount?: number
+  createdAt?: string
+  updatedAt?: string
+}
 
 export type DocumentFileType = 'PDF' | 'JPG' | 'JPEG' | 'PNG'
 
@@ -16,6 +38,7 @@ export interface DocumentItem {
   fileSizeBytes: number
   category: DocumentCategory
   folderId: string | null
+  tags?: TagItem[]
   uploadDate: string // ISO date string
   issueDate?: string
   expiryDate?: string
@@ -62,7 +85,34 @@ export interface ReminderItem {
   notes?: string
 }
 
-export type BackupStatus = 'Completed (Simulated)' | 'Restored (Simulated)'
+export type BackupStatus =
+  | 'Completed (Simulated)'
+  | 'Restored (Simulated)'
+  | 'completed'
+  | 'processing'
+  | 'failed'
+  | 'restored'
+  | 'Validated (Ready)'
+
+export type RestoreConflictMode = 'SKIP' | 'FAIL'
+
+export interface BackupRestoreSummary {
+  backupId: string | null
+  backupName: string
+  manifestVersion: string
+  conflictMode: RestoreConflictMode
+  categoriesRestored: number
+  categoriesSkipped: number
+  foldersRestored: number
+  foldersSkipped: number
+  tagsRestored?: number
+  tagsSkipped?: number
+  documentsRestored: number
+  documentsSkipped: number
+  bytesRestored: number
+  skippedDocumentTitles: string[]
+  restoredAt: string
+}
 
 export interface BackupRecord {
   id: string
@@ -72,7 +122,8 @@ export interface BackupRecord {
   folderCount: number
   totalSizeBytes: number
   status: BackupStatus
-  format: 'ZIP Archive (Demo)'
+  format: string
+  errorMessage?: string
 }
 
 export interface StudentProfile {
@@ -83,6 +134,7 @@ export interface StudentProfile {
   academicYear: string
   studentIdLabel: string
   avatarInitials: string
+  storageQuotaBytes?: number
 }
 
 export interface NotificationPreferences {
@@ -102,6 +154,27 @@ export interface AppNotification {
 }
 
 export type ThemeMode = 'dark' | 'light'
+
+export type DataMode = 'mock' | 'api'
+
+export type ActivityEntityType =
+  | 'profile'
+  | 'folder'
+  | 'category'
+  | 'tag'
+  | 'document'
+  | 'reminder'
+  | 'backup'
+  | 'auth'
+
+export interface ActivityLogItem {
+  id: string
+  entityType: ActivityEntityType
+  entityId?: string
+  action: string
+  summary: string
+  timestamp: string
+}
 
 export interface SortOption {
   field: 'name' | 'date' | 'size'

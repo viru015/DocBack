@@ -2,123 +2,63 @@
 
 **Every important document, always within reach.**
 
-DocBack is a student-focused document management platform designed to help school and college students organize, preview, track, and safeguard their essential academic, career, identity, and financial records in one structured workspace.
+DocBack is a student-focused document management platform designed to help school and college students organize, preview, track, and back up their academic, identity, financial, career, and certificate records in one structured private workspace.
 
-> **Project Status:** Phase 1 (Frontend UI) completed.  
-> **Security & Simulation Notice:** Authentication, file uploads, downloads, and backup/recovery operations in Phase 1 are **frontend simulations only** using local mock data and browser `localStorage`. No backend server, real authentication, or cloud file storage is connected yet.
-
----
-
-## Project Overview
-
-Students routinely juggle semester marksheets, admit cards, identity passes, internship resumes, certificates, and tuition receipts across scattered downloads folders, email threads, and messaging apps. DocBack provides a clean, commercial-grade SaaS workspace inspired by structured cloud file managers—tailored specifically to academic categories, renewal reminders, and portable snapshot workflows.
-
-### Problem Statement
-
-- **Fragmented storage:** Critical academic and career PDFs/images are spread across devices and drives, making urgent retrieval stressful during exams, scholarships, or placements.
-- **Missed deadlines:** Renewal dates for campus IDs, scholarship renewals, and exam registrations are often forgotten without linked reminders.
-- **Lack of student-centric structure:** Generic cloud drives lack academic categories, issue/expiry metadata, and split-screen inspection optimized for student records.
+> **Current Status:**
+> - **Frontend UI (`src/`):** Implemented and built (`npm.cmd run build`), supporting both offline `VITE_DATA_MODE=mock` (default `localStorage` simulation) and live `VITE_DATA_MODE=api` wired to Supabase Auth (official single-flight refresh-token rotation) + Spring Boot REST endpoints (`195s` cold-start `GET` backoff + waking status banner + manual **Retry Connection**, dynamic backend quota display, upload up to `10 MB`, signed-URL preview, custom categories, tags, reminders, ZIP backups up to `45 MB`, and conflict-aware restore).
+> - **Backend (`backend/`):** Spring Boot 3.4 + Java 21 REST API tuned for free-tier containers (`512 MB` RAM), ES256/RS256 JWKS security, fixed-window rate limiting (`SecurityRateLimitFilter`), structural payload scan (`StructuralFileScanService`), streaming disk-backed backup/restore (`45 MB` compressed / `60 MB` extracted via `StreamingStorageService`), and `mvnw.cmd clean verify` (`34/34` passing).
+> - **Database (`supabase/`):** 9-table PostgreSQL 17 schema with composite ownership FKs, RLS, hardened `handle_new_user()` trigger, and private storage buckets (`10 MB` docs, `45 MB` backups, `100 MB` default user quota) applied and verified across 4 migrations on hosted Supabase (`xwudgdxctxfvudxilwrg`, Security Advisor clean). Render Free & Vercel Hobby deployments remain pending publication.
 
 ---
 
-## Features Currently Implemented (Phase 1 — Frontend)
+## Project Overview & Problem Statement
 
-- **Public Landing Page (`/`)**: Product overview, capabilities, privacy & security architecture, 3-step workflow, and light/dark theme toggle.
-- **Authentication UI (`/login`, `/register`, `/forgot-password`)**: Zod-validated forms via React Hook Form, password visibility toggles, confirmation feedback, and a visual Google Sign-In placeholder.
-- **Dashboard (`/dashboard`)**: Welcome summary, document/folder/reminder counts, storage usage card, recent documents, upcoming reminders, and quick actions (upload, create folder, backup shortcut).
-- **Document Library (`/documents`)**: Search, Grid/List view toggle, category filters (`Academic`, `Identity`, `Certificates`, `Career`, `Financial`, `Others`), folder filters, sorting (name, date, size), breadcrumbs, three-dot action menu (Preview, Rename, Mock Download, Move, Delete), and empty/loading/error states.
-- **Folder Management (`/folders`)**: Folder cards with live document counts, create/rename modals, delete confirmation, and drill-down navigation.
-- **Categories View (`/categories`)**: Category summary cards with document counts and storage totals.
-- **Upload Interface (`/upload`)**: Drag-and-drop and file picker supporting `PDF`, `JPG`, `JPEG`, and `PNG` up to a configurable `20 MB` limit, file type/size validation, metadata entry (category, folder, issue/expiry dates), and simulated upload progress.
-- **Split-Screen Document Preview (`/documents/:id`)**: Side-by-side viewer and metadata panel on desktop (tabbed on mobile), zoom controls, multi-page mock PDF navigation, full-screen toggle, metadata editing, and prev/next navigation.
-- **Reminders (`/reminders`)**: `All`, `Upcoming`, `Overdue`, and `Completed` tabs, status badges, completion toggles, optional document linking, and reminder creation dialog.
-- **Backup & Recovery (`/backup`)**: Storage overview, simulated snapshot creation, backup history cards, and simulated download/restore confirmation dialogs.
-- **Profile & Settings (`/profile`, `/settings`)**: Student profile editing, light/dark theme persistence (`localStorage`), notification preference switches, demo data reset, and logout confirmation.
-- **Responsive Design**: Collapsible desktop sidebar, mobile navigation drawer, adaptive grids/tables, and zero horizontal overflow.
+Students manage semester marksheets, transcripts, campus IDs, resumes, certificates, and tuition receipts across scattered downloads and emails. DocBack centralizes these records with standardized categories, custom folders, issue/expiry metadata, split-screen previewing, deadline reminders, activity tracking, and private backup archives.
 
----
+## Features
+
+### Implemented & Tested
+- **Frontend (React + TypeScript + Vite):** 16 lazy-loaded pages (Landing, Auth UI with Supabase Auth support, Dashboard with category breakdown & recent activity, Document Library with grid/list/category/folder/tag/sort filters, Folders, Categories with custom category creation/deletion & Document Tags CRUD, Multi-file & duplicate-safe Upload with optional tag selection, Split-Screen Preview using local blob URLs in mock mode and signed Storage URLs in API mode plus inline tag editing, Reminders, Backup & Recovery UI supporting ZIP creation/download/validation and conflict-aware restore, Profile, and Settings with Dark/Light themes).
+- **Backend (`backend/`):** Spring Boot REST API (`/api/profile`, `/api/documents`, `/api/documents/{id}/tags`, `/api/folders`, `/api/categories` incl. `DELETE` reassigning documents to `"Others"`, `/api/tags`, `/api/reminders`, `/api/backups`, `/api/backups/{id}/download`, `/api/backups/{id}/validate-restore`, `/api/backups/{id}/restore`, `/api/backups/restore`, `/api/activity`, `/api/health`) with Supabase JWKS JWT authentication, user-ownership enforcement, magic-byte & structural script/executable payload screening, rate limiting, and disk-streamed backup/restore supporting tags while keeping manifest `1.0` backward compatibility.
+- **Local Supabase:** Migrations for `profiles`, `folders`, `categories`, `documents`, `tags`, `document_tags`, `reminders`, `backup_records`, `activity_logs`, and private `documents` & `backups` buckets tested end-to-end with live API-mode browser QA.
+
+### Pending / Free-Tier Limitations
+- **External ClamAV Daemon & Distributed Rate Limiting:** `StructuralFileScanService` performs inline executable/polyglot signature screening and `SecurityRateLimitFilter` enforces per-node in-memory fixed-window limits (`20` file RPM / `90` general RPM); external ClamAV sidecar scanning (`DOCBACK_CLAMAV_ENABLED=true`) and distributed rate-limit counters require upgrading beyond single-node free hosting.
+- **₹0/Month Free-Tier Bounds:** Configured for Vercel Hobby + Render Free (`512 MB` RAM, shared CPU, sleeps after 15 minutes of inactivity with up to `~2–3 min` cold boot) + Supabase Free (`500 MB` DB, `1 GB` Storage, `10 MB` per document upload, `45 MB` compressed / `60 MB` extracted backup ZIPs, `100 MB` default user quota, 7-day inactivity pause).
+- **App Hosting:** Render Free backend and Vercel Hobby frontend deployments await final Git publication.
 
 ## Technology Stack
 
-### Phase 1 (Implemented)
-- **Framework & Language:** React 19, TypeScript, Vite
-- **Styling & UI:** Tailwind CSS v4, Radix UI primitives (shadcn/ui architecture), Lucide React icons
-- **Routing & State:** React Router, React Context + isolated local storage service
-- **Forms & Validation:** React Hook Form, Zod, `@hookform/resolvers`
-- **Tooling:** Oxlint, TypeScript compiler (`tsc -b`)
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Radix UI, Lucide React, React Router, React Hook Form, Zod
+- **Backend:** Java 21, Spring Boot 3.4.2, Spring Security (OAuth2 Resource Server / JWKS), Spring Data JPA, Hibernate, PostgreSQL, Bean Validation, Maven Wrapper
+- **Database & Storage:** PostgreSQL 17, Supabase Auth, Private Supabase Storage (`documents` & `backups`)
 
-### Planned Stack (Future Phases — Not Yet Implemented)
-- **Backend API:** Java Spring Boot
-- **Database:** PostgreSQL
-- **Authentication & Storage:** Supabase Auth & private Supabase Storage
+## Documentation
 
----
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database Schema](docs/DATABASE.md)
+- [REST API Reference](docs/API.md)
+- [Security Audit](docs/SECURITY.md)
+- [Local Development](docs/DEVELOPMENT.md)
+- [Testing Guide](docs/TESTING.md)
+- [Deployment Checklist](docs/DEPLOYMENT.md)
+- [Overnight Development Report](docs/OVERNIGHT_DEVELOPMENT_REPORT.md)
 
-## Screenshots
+## Quick Start
 
-> Add captured screenshots to `docs/screenshots/` and update the links below when available.
+```powershell
+# Frontend (Mock Mode)
+npm.cmd install
+npm.cmd run dev
 
-| View | Preview |
-| --- | --- |
-| Public Landing Page | *Placeholder — `docs/screenshots/landing.png`* |
-| Dark Dashboard | *Placeholder — `docs/screenshots/dashboard-dark.png`* |
-| Document Library (Grid & List) | *Placeholder — `docs/screenshots/documents-library.png`* |
-| Split-Screen Document Preview | *Placeholder — `docs/screenshots/document-preview.png`* |
-| Light Theme & Mobile View | *Placeholder — `docs/screenshots/mobile-light.png`* |
+# Frontend checks
+node --test src/utils/formatters.test.ts src/services/supabaseAuthClient.test.ts src/services/apiClient.test.ts
+npm.cmd run lint
+npm.cmd run build
 
----
-
-## Local Installation
-
-### Prerequisites
-- **Node.js** 20+ (tested on Node v26.14.0)
-- **npm** 10+
-
-### Setup
-
-```bash
-# 1. Clone the repository
-git clone https://github.com/viru015/DocBack.git
-cd DocBack
-
-# 2. Install dependencies
-npm install
+# Backend checks (JDK 21)
+cd backend
+.\mvnw.cmd clean verify
 ```
 
-*(On Windows PowerShell where script execution policies block `npm.ps1`, use `npm.cmd` instead of `npm`.)*
-
----
-
-## Development Commands
-
-```bash
-# Start local development server (Vite HMR)
-npm run dev
-
-# Run linter (oxlint)
-npm run lint
-
-# Type-check and create production build in dist/
-npm run build
-
-# Preview production build locally
-npm run preview
-```
-
----
-
-## Roadmap
-
-- [x] **Phase 1 — Frontend UI & Interactive Prototype:** Complete responsive React + TypeScript interface, dark/light themes, isolated mock-data layer, and client-side workflows.
-- [ ] **Phase 2 — Backend Foundation:** Java Spring Boot REST API and PostgreSQL schema/migrations.
-- [ ] **Phase 3 — Authentication & Private Storage:** Real user accounts via Supabase Auth and signed private document storage via Supabase Storage.
-- [ ] **Phase 4 — Real Backup, Recovery & Notifications:** Server-side encrypted archive exports, restoration pipelines, and scheduled reminder emails.
-
----
-
-## Security Note
-
-- **Phase 1 does not implement real authentication, server-side encryption, or persistent cloud file storage.**
-- Sample documents included in `src/mock/data.ts` are neutral placeholders with no real personal or sensitive data.
-- Locally uploaded files during a session are handled strictly in browser memory (`URL.createObjectURL`) and are never transmitted to an external server.
-- Never commit `.env` files, API keys, service role tokens, or personal documents to version control.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for environment variables (`.env.example`, `backend/.env.example`) and local Supabase startup instructions.
