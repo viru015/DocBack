@@ -479,3 +479,497 @@ test('completeOAuthCallback handles cancellation, OAuth errors, missing/expired 
   )
   assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
 })
+
+test('signOut clears local session and PKCE state synchronously BEFORE remote logout request begins', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let storageWasClearedBeforeFetch = false
+  let pkceWasClearedBeforeFetch = false
+  let sentAuthHeader = ''
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'active-jwt',
+      refreshToken: 'active-rt',
+      expiresAt: Math.floor(now / 1000) + 3600,
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+  storage.setItem(
+    PKCE_VERIFIER_KEY,
+    JSON.stringify({
+      codeVerifier: 'pending-verifier',
+      authOrigin: 'https://proj.supabase.co',
+      redirectTo: 'http://localhost:5173/auth/callback',
+      createdAt: now,
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (_url, init) => {
+      storageWasClearedBeforeFetch = storage.getItem(SESSION_KEY) === null
+      pkceWasClearedBeforeFetch = storage.getItem(PKCE_VERIFIER_KEY) === null
+      sentAuthHeader = String((init?.headers as Record<string, string>)?.Authorization || '')
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  await client.signOut('active-jwt')
+  assert.equal(storageWasClearedBeforeFetch, true)
+  assert.equal(pkceWasClearedBeforeFetch, true)
+  assert.equal(sentAuthHeader, 'Bearer active-jwt')
+  assert.equal(client.getStoredSession(), null)
+})
+
+test('signOut keeps local session cleared even when remote logout request fails', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'active-jwt',
+      refreshToken: 'active-rt',
+      expiresAt: Math.floor(now / 1000) + 3600,
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async () => {
+      throw new TypeError('Network disconnected')
+    }) as typeof fetch,
+  })
+
+  await client.signOut()
+  assert.equal(storage.getItem(SESSION_KEY), null)
+  assert.equal(client.hasValidOrRefreshableSession(), false)
+})
+
+test('signOut cannot be undone by an in-flight refreshSession completing after logout', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveRefreshFetch!: (res: Response) => void
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'expiring-jwt',
+      refreshToken: 'rt-1',
+      expiresAt: Math.floor(now / 1000) + 10,
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('grant_type=refresh_token')) {
+        return new Promise<Response>((resolve) => {
+          resolveRefreshFetch = resolve
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  const refreshPromise = client.refreshSession('expiring-jwt')
+  // Wait one microtask so fetchImpl has been invoked for refresh_token
+  await new Promise((r) => setTimeout(r, 5))
+
+  // User clicks Logout while refresh is still pending over network
+  await client.signOut('expiring-jwt')
+  assert.equal(storage.getItem(SESSION_KEY), null)
+
+  // Now the delayed refresh network response resolves 200 OK with rotated tokens
+  resolveRefreshFetch(
+    new Response(
+      JSON.stringify({
+        access_token: 'zombie-jwt',
+        refresh_token: 'zombie-rt',
+        expires_in: 3600,
+        user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => refreshPromise, SessionExpiredError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+  assert.equal(client.getStoredSession(), null)
+})
+
+test('refreshSession rejects on network error when failedAccessToken matches current token, while preemptive refresh still falls back if valid', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'unexpired-jwt',
+      refreshToken: 'rt-1',
+      expiresAt: Math.floor(now / 1000) + 45, // within preemptive 60s leeway, locally unexpired
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async () => {
+      throw new TypeError('Network unreachable')
+    }) as typeof fetch,
+  })
+
+  // Preemptive refresh (no rejected token supplied) preserves locally valid session fallback
+  const fallbackSession = await client.refreshSession()
+  assert.equal(fallbackSession.accessToken, 'unexpired-jwt')
+
+  // Refresh triggered by a 401 rejection on the exact same token must reject
+  await assert.rejects(
+    () => client.refreshSession('unexpired-jwt'),
+    /Unable to reach authentication server/,
+  )
+  assert.equal(client.getStoredSession()?.accessToken, 'unexpired-jwt')
+})
+
+test('pending signInWithPassword completing after signOut rejects without saving a stale session', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveLoginFetch!: (response: Response) => void
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('grant_type=password')) {
+        return new Promise<Response>((resolve) => {
+          resolveLoginFetch = resolve
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  const loginPromise = client.signInWithPassword('student@example.edu', 'Password!123')
+  await new Promise((r) => setTimeout(r, 5))
+
+  await client.signOut()
+  assert.equal(storage.getItem(SESSION_KEY), null)
+
+  resolveLoginFetch(
+    new Response(
+      JSON.stringify({
+        access_token: 'zombie-login-jwt',
+        refresh_token: 'zombie-login-rt',
+        expires_in: 3600,
+        user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => loginPromise, SessionExpiredError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+  assert.equal(client.getStoredSession(), null)
+})
+
+test('pending signUp completing after signOut rejects without saving a stale session', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveSignupFetch!: (response: Response) => void
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('/auth/v1/signup')) {
+        return new Promise<Response>((resolve) => {
+          resolveSignupFetch = resolve
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  const signupPromise = client.signUp('Aarav Mehta', 'student@example.edu', 'Password!123')
+  await new Promise((r) => setTimeout(r, 5))
+
+  await client.signOut()
+
+  resolveSignupFetch(
+    new Response(
+      JSON.stringify({
+        access_token: 'zombie-signup-jwt',
+        refresh_token: 'zombie-signup-rt',
+        expires_in: 3600,
+        user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => signupPromise, SessionExpiredError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+  assert.equal(client.getStoredSession(), null)
+})
+
+test('pending completeOAuthCallback completing after signOut rejects without saving a stale session', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveTokenFetch!: (response: Response) => void
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('grant_type=pkce')) {
+        return new Promise<Response>((resolve) => {
+          resolveTokenFetch = resolve
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  await client.startGoogleOAuth()
+  const callbackPromise = client.completeOAuthCallback(
+    'http://localhost:5173/auth/callback?code=oauth-code-123',
+  )
+  await new Promise((r) => setTimeout(r, 5))
+
+  await client.signOut()
+
+  resolveTokenFetch(
+    new Response(
+      JSON.stringify({
+        access_token: 'zombie-oauth-jwt',
+        refresh_token: 'zombie-oauth-rt',
+        expires_in: 3600,
+        user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => callbackPromise, OAuthCallbackError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+  assert.equal(client.getStoredSession(), null)
+})
+
+test('older refresh completing or failing after a newer login does not overwrite or clear the newer session', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveOldRefresh!: (response: Response) => void
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'old-jwt',
+      refreshToken: 'old-rt',
+      expiresAt: Math.floor(now / 1000) + 15,
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'old@example.edu' },
+    }),
+  )
+
+  let refreshMode: 'wait' | 'fail' = 'wait'
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('grant_type=refresh_token')) {
+        return new Promise<Response>((resolve) => {
+          resolveOldRefresh = resolve
+        })
+      }
+      if (String(url).includes('grant_type=password')) {
+        return new Response(
+          JSON.stringify({
+            access_token: refreshMode === 'wait' ? 'new-login-jwt-1' : 'new-login-jwt-2',
+            refresh_token: 'new-login-rt',
+            expires_in: 3600,
+            user: { id: '22222222-2222-2222-2222-222222222222', email: 'new@example.edu' },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  // Case A: older refresh succeeds 200 OK AFTER a newer login succeeds
+  const oldSuccessRefresh = client.refreshSession('old-jwt')
+  await new Promise((r) => setTimeout(r, 5))
+
+  const genBeforeLogin = client.getSessionGeneration()
+  const newLoginSession = await client.signInWithPassword('new@example.edu', 'Password!123')
+  assert.equal(newLoginSession.accessToken, 'new-login-jwt-1')
+  assert.ok(client.getSessionGeneration() > genBeforeLogin)
+
+  resolveOldRefresh(
+    new Response(
+      JSON.stringify({
+        access_token: 'stale-refreshed-jwt',
+        refresh_token: 'stale-refreshed-rt',
+        expires_in: 3600,
+        user: { id: '11111111-1111-1111-1111-111111111111', email: 'old@example.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => oldSuccessRefresh, SessionExpiredError)
+  assert.equal(client.getStoredSession()?.accessToken, 'new-login-jwt-1')
+
+  // Case B: older refresh fails 400 invalid_grant AFTER a newer login succeeds
+  refreshMode = 'fail'
+  const oldFailingRefresh = client.refreshSession('new-login-jwt-1')
+  await new Promise((r) => setTimeout(r, 5))
+
+  const secondLogin = await client.signInWithPassword('new@example.edu', 'Password!123')
+  assert.equal(secondLogin.accessToken, 'new-login-jwt-2')
+
+  resolveOldRefresh(
+    new Response(
+      JSON.stringify({ error: 'invalid_grant', error_description: 'Already used' }),
+      { status: 400, headers: { 'Content-Type': 'application/json' } },
+    ),
+  )
+
+  await assert.rejects(() => oldFailingRefresh, SessionExpiredError)
+  assert.equal(client.getStoredSession()?.accessToken, 'new-login-jwt-2')
+})
+
+test('signInWithPassword and signUp handle HTML, malformed JSON, and empty responses safely without exposing SyntaxError', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let nextResponse!: () => Response
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async () => nextResponse()) as typeof fetch,
+  })
+
+  // 1. HTML 502 Bad Gateway response during signInWithPassword
+  nextResponse = () =>
+    new Response('<html><body>502 Bad Gateway</body></html>', {
+      status: 502,
+      headers: { 'Content-Type': 'text/html' },
+    })
+  await assert.rejects(
+    () => client.signInWithPassword('student@example.edu', 'Password!123'),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.equal(err instanceof SyntaxError, false)
+      assert.match(err.message, /unexpected response/i)
+      return true
+    },
+  )
+
+  // 2. Empty 503 response during signUp
+  nextResponse = () => new Response('', { status: 503 })
+  await assert.rejects(
+    () => client.signUp('Aarav Mehta', 'student@example.edu', 'Password!123'),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.equal(err instanceof SyntaxError, false)
+      assert.match(err.message, /unexpected response/i)
+      return true
+    },
+  )
+
+  // 3. Malformed 200 OK HTML/non-JSON response during signUp must NOT falsely report email confirmation success
+  nextResponse = () =>
+    new Response('<!DOCTYPE html><html>Captive portal</html>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html' },
+    })
+  await assert.rejects(
+    () => client.signUp('Aarav Mehta', 'student@example.edu', 'Password!123'),
+    (err: unknown) => {
+      assert.ok(err instanceof Error)
+      assert.equal(err instanceof SyntaxError, false)
+      assert.match(err.message, /unexpected response/i)
+      return true
+    },
+  )
+
+  // 4. Valid 200 OK JSON without access_token still preserves email-confirmation null return
+  nextResponse = () =>
+    new Response(
+      JSON.stringify({ user: { id: '33333333-3333-3333-3333-333333333333', email: 'student@example.edu' } }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  const pendingConfirmation = await client.signUp('Aarav Mehta', 'student@example.edu', 'Password!123')
+  assert.equal(pendingConfirmation, null)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+})
+
+test('stale non-JSON authentication responses after signOut reject cleanly without SyntaxError or saving stale state', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let resolveAuthFetch!: (response: Response) => void
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async (url) => {
+      if (String(url).includes('grant_type=password') || String(url).includes('/auth/v1/signup')) {
+        return new Promise<Response>((resolve) => {
+          resolveAuthFetch = resolve
+        })
+      }
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  // Stale HTML response after signOut during signInWithPassword
+  const pendingLogin = client.signInWithPassword('student@example.edu', 'Password!123')
+  await new Promise((r) => setTimeout(r, 5))
+  await client.signOut()
+
+  resolveAuthFetch(new Response('<html>Gateway Timeout</html>', { status: 504 }))
+  await assert.rejects(() => pendingLogin, SessionExpiredError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+
+  // Stale empty response after signOut during signUp
+  const pendingSignup = client.signUp('Aarav Mehta', 'student@example.edu', 'Password!123')
+  await new Promise((r) => setTimeout(r, 5))
+  await client.signOut()
+
+  resolveAuthFetch(new Response('', { status: 502 }))
+  await assert.rejects(() => pendingSignup, SessionExpiredError)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+})

@@ -34,6 +34,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useAppState } from '@/hooks/useAppState'
+import {
+  getUserFacingActionError,
+  ignoreAlreadyReportedActionError,
+} from '@/services/authRequestRunner'
 import type { BackupRecord, BackupRestoreSummary, RestoreConflictMode } from '@/types'
 import { MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_MB } from '@/utils/constants'
 import { formatBytes } from '@/utils/formatters'
@@ -80,8 +84,8 @@ export function BackupRecoveryPage() {
       await createSimulatedBackup(snapshotName)
       setSnapshotName('')
       setCreateDialogOpen(false)
-    } catch {
-      // toast surfaced by context
+    } catch (err) {
+      ignoreAlreadyReportedActionError(err)
     } finally {
       setIsCreating(false)
     }
@@ -97,11 +101,13 @@ export function BackupRecoveryPage() {
       setRestoreResult(summary)
       setRestoreTarget(null)
     } catch (err) {
-      setRestoreError(
-        err instanceof Error
-          ? err.message
-          : 'Backup restore failed. Existing records were left unchanged.',
+      const message = getUserFacingActionError(
+        err,
+        'Backup restore failed. Existing records were left unchanged.',
       )
+      if (message) {
+        setRestoreError(message)
+      }
     } finally {
       setIsRestoring(false)
     }
@@ -127,11 +133,13 @@ export function BackupRecoveryPage() {
       setSelectedZipFile(null)
       setZipRestoreOpen(false)
     } catch (err) {
-      setRestoreError(
-        err instanceof Error
-          ? err.message
-          : 'ZIP restore failed. Existing records were left unchanged.',
+      const message = getUserFacingActionError(
+        err,
+        'ZIP restore failed. Existing records were left unchanged.',
       )
+      if (message) {
+        setRestoreError(message)
+      }
     } finally {
       setIsRestoring(false)
     }
@@ -364,7 +372,9 @@ export function BackupRecoveryPage() {
         description={`Verify ZIP path safety, manifest ownership, and file magic bytes inside "${validateTarget?.name}" without modifying your workspace.`}
         confirmLabel="Validate Archive"
         onConfirm={() => {
-          if (validateTarget) void validateBackupArchive(validateTarget)
+          if (validateTarget) {
+            void validateBackupArchive(validateTarget).catch(ignoreAlreadyReportedActionError)
+          }
         }}
       />
 

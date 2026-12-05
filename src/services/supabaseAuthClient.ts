@@ -18,9 +18,15 @@ export interface SupabaseAuthSession {
 }
 
 export class SessionExpiredError extends Error {
-  constructor(message = 'Your session has expired. Please sign in again.') {
+  readonly superseded: boolean
+
+  constructor(
+    message = 'Your session has expired. Please sign in again.',
+    options?: { superseded?: boolean },
+  ) {
     super(message)
     this.name = 'SessionExpiredError'
+    this.superseded = Boolean(options?.superseded)
   }
 }
 
@@ -123,6 +129,7 @@ function buildSessionFromAuthPayload(
 }
 
 export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
+  let sessionGeneration = 0
   let inFlightRefresh: Promise<SupabaseAuthSession> | null = null
   const inFlightOAuthExchanges = new Map<string, Promise<SupabaseAuthSession>>()
   const completedOAuthCodes = new Map<string, SupabaseAuthSession>()
@@ -194,7 +201,13 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     }
   }
 
+  function getSessionGeneration(): number {
+    return sessionGeneration
+  }
+
   function clearSession(): void {
+    sessionGeneration++
+    inFlightRefresh = null
     completedOAuthCodes.clear()
     const storage = deps.getStorage()
     if (!storage) return
@@ -273,74 +286,98 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     ) {
       return existing
     }
-    if (inFlightRefresh) {
-      return inFlightRefresh
-    }
-
-    const executeRefresh = async (): Promise<SupabaseAuthSession> => {
-      const current = getStoredSession()
-      if (!current?.refreshToken) {
-        clearSession()
-        throw new SessionExpiredError('No refresh token available. Please sign in again.')
-      }
-
-      const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
-      let res: Response
-      try {
-        res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
-          method: 'POST',
-          headers: {
-            apikey: supabaseAnonKey,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ refresh_token: current.refreshToken }),
-        })
-      } catch {
-        // Network error should not permanently wipe an otherwise valid refresh token if access token still works,
-        // unless access token is already expired.
-        if (current.expiresAt * 1000 <= deps.nowMs()) {
-          throw new Error('Unable to reach authentication server to refresh your session.')
-        }
-        return current
-      }
-
-      const data = (await res.json().catch(() => ({}))) as {
-        access_token?: string
-        refresh_token?: string
-        expires_at?: number
-        expires_in?: number
-        user?: { id?: string; email?: string }
-        error_description?: string
-        msg?: string
-      }
-
-      if (!res.ok) {
-        if (res.status === 400 || res.status === 401 || res.status === 403) {
+    if (!inFlightRefresh) {
+      const targetGeneration = sessionGeneration
+      const executeRefresh = async (): Promise<SupabaseAuthSession> => {
+        const current = getStoredSession()
+        if (!current?.refreshToken) {
+          if (sessionGeneration !== targetGeneration) {
+            throw new SessionExpiredError('Your session was signed out.', { superseded: true })
+          }
           clearSession()
-          throw new SessionExpiredError(
-            data.error_description || data.msg || 'Your session has expired. Please sign in again.',
+          throw new SessionExpiredError('No refresh token available. Please sign in again.')
+        }
+
+        const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
+        let res: Response
+        try {
+          res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+            method: 'POST',
+            headers: {
+              apikey: supabaseAnonKey,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ refresh_token: current.refreshToken }),
+          })
+        } catch {
+          if (sessionGeneration !== targetGeneration) {
+            throw new SessionExpiredError('Your session was signed out.', { superseded: true })
+          }
+          // For preemptive refreshes before expiry, allow falling back to the unrejected access token.
+          // If the caller supplied a rejected failedAccessToken matching current.accessToken, never treat it as usable.
+          if (
+            current.expiresAt * 1000 <= deps.nowMs() ||
+            (failedAccessToken && current.accessToken === failedAccessToken)
+          ) {
+            throw new Error('Unable to reach authentication server to refresh your session.')
+          }
+          return current
+        }
+
+        const data = (await res.json().catch(() => ({}))) as {
+          access_token?: string
+          refresh_token?: string
+          expires_at?: number
+          expires_in?: number
+          user?: { id?: string; email?: string }
+          error_description?: string
+          msg?: string
+        }
+
+        if (sessionGeneration !== targetGeneration) {
+          throw new SessionExpiredError('Your session was signed out.', { superseded: true })
+        }
+
+        if (!res.ok) {
+          if (res.status === 400 || res.status === 401 || res.status === 403) {
+            clearSession()
+            throw new SessionExpiredError(
+              data.error_description || data.msg || 'Your session has expired. Please sign in again.',
+            )
+          }
+          throw new Error(
+            data.error_description || data.msg || 'Temporary authentication refresh failure.',
           )
         }
-        throw new Error(
-          data.error_description || data.msg || 'Temporary authentication refresh failure.',
+
+        const rotated = buildSessionFromAuthPayload(
+          data,
+          current.user,
+          current.refreshToken,
+          deps.nowMs(),
+          supabaseUrl,
         )
+        if (sessionGeneration !== targetGeneration) {
+          throw new SessionExpiredError('Your session was signed out.', { superseded: true })
+        }
+        saveSession(rotated)
+        return rotated
       }
 
-      const rotated = buildSessionFromAuthPayload(
-        data,
-        current.user,
-        current.refreshToken,
-        deps.nowMs(),
-        supabaseUrl,
-      )
-      saveSession(rotated)
-      return rotated
+      const refreshPromise = executeRefresh().finally(() => {
+        if (inFlightRefresh === refreshPromise) {
+          inFlightRefresh = null
+        }
+      })
+      inFlightRefresh = refreshPromise
     }
 
-    inFlightRefresh = executeRefresh().finally(() => {
-      inFlightRefresh = null
-    })
-    return inFlightRefresh
+    const resolved = await inFlightRefresh
+    // Even if joined to an earlier preemptive in-flight refresh that fell back offline, never return a token already rejected with 401.
+    if (failedAccessToken && resolved.accessToken === failedAccessToken) {
+      throw new Error('Unable to reach authentication server to refresh your rejected session.')
+    }
+    return resolved
   }
 
   async function ensureFreshSession(): Promise<SupabaseAuthSession> {
@@ -355,7 +392,36 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     return refreshSession()
   }
 
+  interface AuthPayloadShape {
+    access_token?: string
+    refresh_token?: string
+    expires_at?: number
+    expires_in?: number
+    user?: { id?: string; email?: string }
+    error_description?: string
+    msg?: string
+  }
+
+  async function parseAuthJsonPayload(
+    res: Response,
+  ): Promise<{ data: AuthPayloadShape | null; isMalformed: boolean }> {
+    const rawText = await res.text().catch(() => '')
+    if (!rawText.trim()) {
+      return { data: null, isMalformed: true }
+    }
+    try {
+      const parsed: unknown = JSON.parse(rawText)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { data: null, isMalformed: true }
+      }
+      return { data: parsed as AuthPayloadShape, isMalformed: false }
+    } catch {
+      return { data: null, isMalformed: true }
+    }
+  }
+
   async function signInWithPassword(email: string, password: string): Promise<SupabaseAuthSession> {
+    const startGeneration = sessionGeneration
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
     const res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
       method: 'POST',
@@ -365,9 +431,21 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       },
       body: JSON.stringify({ email, password }),
     })
-    const data = await res.json()
+    const { data, isMalformed } = await parseAuthJsonPayload(res)
+    if (sessionGeneration !== startGeneration) {
+      throw new SessionExpiredError('Sign-in was cancelled because the session changed.')
+    }
     if (!res.ok) {
-      throw new Error(data.error_description || data.msg || 'Authentication failed.')
+      throw new Error(
+        data?.error_description ||
+          data?.msg ||
+          (isMalformed
+            ? 'Authentication service returned an unexpected response. Please try again.'
+            : 'Authentication failed.'),
+      )
+    }
+    if (isMalformed || !data) {
+      throw new Error('Authentication service returned an unexpected response. Please try again.')
     }
     const session = buildSessionFromAuthPayload(
       data,
@@ -376,6 +454,11 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       deps.nowMs(),
       supabaseUrl,
     )
+    if (sessionGeneration !== startGeneration) {
+      throw new SessionExpiredError('Sign-in was cancelled because the session changed.')
+    }
+    sessionGeneration++
+    inFlightRefresh = null
     saveSession(session)
     return session
   }
@@ -385,6 +468,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     email: string,
     password: string,
   ): Promise<SupabaseAuthSession | null> {
+    const startGeneration = sessionGeneration
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
     const origin = deps.getOrigin()
     const redirectParam = origin ? `?redirect_to=${encodeURIComponent(`${origin}/login`)}` : ''
@@ -400,9 +484,21 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         data: { full_name: fullName },
       }),
     })
-    const data = await res.json()
+    const { data, isMalformed } = await parseAuthJsonPayload(res)
+    if (sessionGeneration !== startGeneration) {
+      throw new SessionExpiredError('Sign-up was cancelled because the session changed.')
+    }
     if (!res.ok) {
-      throw new Error(data.msg || data.error_description || 'Registration failed.')
+      throw new Error(
+        data?.msg ||
+          data?.error_description ||
+          (isMalformed
+            ? 'Registration service returned an unexpected response. Please try again.'
+            : 'Registration failed.'),
+      )
+    }
+    if (isMalformed || !data) {
+      throw new Error('Registration service returned an unexpected response. Please try again.')
     }
     if (!data.access_token) {
       return null
@@ -414,6 +510,11 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       deps.nowMs(),
       supabaseUrl,
     )
+    if (sessionGeneration !== startGeneration) {
+      throw new SessionExpiredError('Sign-up was cancelled because the session changed.')
+    }
+    sessionGeneration++
+    inFlightRefresh = null
     saveSession(session)
     return session
   }
@@ -520,6 +621,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       return existingExchange
     }
 
+    const startGeneration = sessionGeneration
     const executeExchange = async (): Promise<SupabaseAuthSession> => {
       const pkce = getStoredPkceState()
       if (!pkce) {
@@ -552,6 +654,11 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
           }),
         })
       } catch {
+        if (sessionGeneration !== startGeneration) {
+          throw new OAuthCallbackError('Google authentication was cancelled because the session changed.', {
+            isCancelled: true,
+          })
+        }
         throw new OAuthCallbackError(
           'Unable to reach the authentication server to complete Google sign-in.',
         )
@@ -566,6 +673,12 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         error?: string
         error_description?: string
         msg?: string
+      }
+
+      if (sessionGeneration !== startGeneration) {
+        throw new OAuthCallbackError('Google authentication was cancelled because the session changed.', {
+          isCancelled: true,
+        })
       }
 
       if (!res.ok) {
@@ -587,6 +700,13 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         deps.nowMs(),
         supabaseUrl,
       )
+      if (sessionGeneration !== startGeneration) {
+        throw new OAuthCallbackError('Google authentication was cancelled because the session changed.', {
+          isCancelled: true,
+        })
+      }
+      sessionGeneration++
+      inFlightRefresh = null
       clearPkceState()
       saveSession(session)
       if (completedOAuthCodes.size > 10) {
@@ -604,25 +724,29 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
   }
 
   async function signOut(accessToken?: string): Promise<void> {
+    const tokenToRevoke = accessToken || getStoredSession()?.accessToken
+    // Clear PKCE and local session synchronously before any remote request so reloads or in-flight refreshes cannot restore it.
+    clearPkceState()
+    clearSession()
+
     const { supabaseUrl, supabaseAnonKey } = deps.getConfig()
-    if (supabaseUrl && supabaseAnonKey && accessToken) {
+    if (supabaseUrl && supabaseAnonKey && tokenToRevoke) {
       try {
         await invokeFetch(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/logout`, {
           method: 'POST',
           headers: {
             apikey: supabaseAnonKey,
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${tokenToRevoke}`,
           },
         })
       } catch {
-        // Always clear local session even if remote logout fails
+        // Always keep local session cleared even if remote logout fails
       }
     }
-    clearPkceState()
-    clearSession()
   }
 
   return {
+    getSessionGeneration,
     getStoredSession,
     hasValidOrRefreshableSession,
     saveSession,

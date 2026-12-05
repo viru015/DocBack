@@ -31,6 +31,7 @@ import {
   subscribeWakingState,
   wakeBackendHealth,
 } from '@/services/apiClient'
+import { createAuthRequestRunner, StaleAuthOperationError } from '@/services/authRequestRunner'
 import {
   docbackApi,
   type BackendActivityLog,
@@ -65,6 +66,12 @@ import { STORAGE_QUOTA_BYTES } from '@/utils/constants'
 import { createInitials } from '@/utils/formatters'
 
 const isApiMode = appEnv.dataMode === 'api'
+
+const executeApiWithAuth = createAuthRequestRunner({
+  ensureFreshSession: () => supabaseAuthClient.ensureFreshSession(),
+  refreshSession: (failedAccessToken) => supabaseAuthClient.refreshSession(failedAccessToken),
+  getGeneration: () => supabaseAuthClient.getSessionGeneration(),
+})
 
 const EMPTY_PROFILE: StudentProfile = {
   fullName: 'Student Account',
@@ -353,6 +360,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const handleApiFailure = useCallback(
     (error: unknown, fallbackMessage: string) => {
+      if (error instanceof StaleAuthOperationError) {
+        return
+      }
       if (
         (error instanceof ApiError && error.status === 401) ||
         error instanceof SessionExpiredError
@@ -378,39 +388,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [clearApiState, pushToast],
   )
 
-  const getValidToken = useCallback(async (): Promise<string> => {
-    try {
-      const session = await supabaseAuthClient.ensureFreshSession()
-      return session.accessToken
-    } catch (error) {
-      if (error instanceof SessionExpiredError) {
-        supabaseAuthClient.clearSession()
-        setIsAuthenticated(false)
-        clearApiState()
-        pushToast({
-          title: 'Session expired',
-          description: 'Please sign in again to continue.',
-          variant: 'destructive',
-        })
-      }
-      throw error
-    }
-  }, [clearApiState, pushToast])
-
   const runWithAuth = useCallback(
-    async <T,>(operation: (token: string) => Promise<T>): Promise<T> => {
-      const token = await getValidToken()
-      try {
-        return await operation(token)
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          const refreshed = await supabaseAuthClient.refreshSession(token)
-          return await operation(refreshed.accessToken)
-        }
-        throw err
-      }
-    },
-    [getValidToken],
+    <T,>(operation: (token: string) => Promise<T>): Promise<T> => executeApiWithAuth(operation),
+    [],
   )
 
   const refreshWorkspaceData = useCallback(async () => {
@@ -420,10 +400,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       clearApiState()
       return
     }
+    const syncGeneration = supabaseAuthClient.getSessionGeneration()
     setIsLoadingData(true)
     setDataError(null)
     try {
       await wakeBackendHealth()
+      if (supabaseAuthClient.getSessionGeneration() !== syncGeneration) return
       const [
         remoteProfile,
         remoteCategories,
@@ -445,6 +427,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           docbackApi.listActivity(token, 0, 50),
         ]),
       )
+      if (supabaseAuthClient.getSessionGeneration() !== syncGeneration) return
 
       const mappedProfile = mapBackendProfile(remoteProfile)
       setProfile(mappedProfile.profile)
@@ -457,12 +440,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setBackups(remoteBackups.map(mapBackendBackup))
       setActivityLogs(remoteActivity.items.map(mapBackendActivity))
     } catch (error) {
+      if (
+        supabaseAuthClient.getSessionGeneration() !== syncGeneration ||
+        error instanceof StaleAuthOperationError
+      ) {
+        return
+      }
       const message =
         error instanceof Error ? error.message : 'Unable to load workspace from backend.'
       setDataError(message)
       handleApiFailure(error, 'Failed to sync workspace')
     } finally {
-      setIsLoadingData(false)
+      if (supabaseAuthClient.getSessionGeneration() === syncGeneration) {
+        setIsLoadingData(false)
+      }
     }
   }, [clearApiState, handleApiFailure, runWithAuth])
 
@@ -559,8 +550,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         throw new Error('Google OAuth callback handling requires API mode.')
       }
       await supabaseAuthClient.completeOAuthCallback(callbackUrl)
+      const postOAuthGeneration = supabaseAuthClient.getSessionGeneration()
       if (isAuthenticatedRef.current) {
         await refreshWorkspaceData()
+        if (supabaseAuthClient.getSessionGeneration() !== postOAuthGeneration) {
+          return
+        }
       } else {
         setIsAuthenticated(true)
       }
@@ -576,6 +571,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const logoutDemo = useCallback(() => {
     if (isApiMode) {
       const session = supabaseAuthClient.getStoredSession()
+      // signOut synchronously clears PKCE + sessionStorage and advances sessionGeneration before remote logout runs.
       void supabaseAuthClient.signOut(session?.accessToken)
       setIsAuthenticated(false)
       clearApiState()
@@ -610,22 +606,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (!input.rawFile) {
           throw new Error('A real File object is required when uploading in API mode.')
         }
-        const token = await getValidToken()
+        const rawFile = input.rawFile
         const categoryId = resolveCategoryId(input.category)
         if (!categoryId) {
           throw new Error('No document categories available from backend.')
         }
         try {
-          const uploaded = await docbackApi.uploadDocument(token, {
-            file: input.rawFile,
-            title: input.title.trim(),
-            categoryId,
-            folderId: input.folderId,
-            issueDate: input.issueDate,
-            expiryDate: input.expiryDate,
-            description: input.description,
-            tagIds: input.tagIds,
-          })
+          const uploaded = await runWithAuth((token) =>
+            docbackApi.uploadDocument(token, {
+              file: rawFile,
+              title: input.title.trim(),
+              categoryId,
+              folderId: input.folderId,
+              issueDate: input.issueDate,
+              expiryDate: input.expiryDate,
+              description: input.description,
+              tagIds: input.tagIds,
+            }),
+          )
           const mapped = mapBackendDocument(uploaded)
           setDocuments((prev) => [mapped, ...prev])
           pushToast({
@@ -691,12 +689,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return created
     },
     [
-      getValidToken,
       handleApiFailure,
       pushToast,
       recordActivity,
       refreshWorkspaceData,
       resolveCategoryId,
+      runWithAuth,
       tags,
     ],
   )
@@ -704,20 +702,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const updateDocument = useCallback(
     async (id: string, input: UpdateDocumentInput) => {
       if (isApiMode) {
-        const token = await getValidToken()
         const categoryId = resolveCategoryId(input.category)
         try {
-          const updated = await docbackApi.updateDocument(token, id, {
-            title: input.title.trim(),
-            categoryId,
-            folderId: input.folderId ?? undefined,
-            clearFolder: input.folderId === null,
-            issueDate: input.issueDate || undefined,
-            clearIssueDate: !input.issueDate,
-            expiryDate: input.expiryDate || undefined,
-            clearExpiryDate: !input.expiryDate,
-            description: input.description ?? '',
-          })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateDocument(token, id, {
+              title: input.title.trim(),
+              categoryId,
+              folderId: input.folderId ?? undefined,
+              clearFolder: input.folderId === null,
+              issueDate: input.issueDate || undefined,
+              clearIssueDate: !input.issueDate,
+              expiryDate: input.expiryDate || undefined,
+              clearExpiryDate: !input.expiryDate,
+              description: input.description ?? '',
+            }),
+          )
           const mapped = mapBackendDocument(updated)
           setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
           pushToast({
@@ -752,7 +751,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast, resolveCategoryId],
+    [handleApiFailure, pushToast, resolveCategoryId, runWithAuth],
   )
 
   const renameDocument = useCallback(
@@ -761,9 +760,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!trimmed) return
 
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateDocument(token, id, { title: trimmed })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateDocument(token, id, { title: trimmed }),
+          )
           const mapped = mapBackendDocument(updated)
           setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
           pushToast({
@@ -786,18 +786,19 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const moveDocument = useCallback(
     async (id: string, folderId: string | null) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateDocument(token, id, {
-            folderId: folderId ?? undefined,
-            clearFolder: folderId === null,
-          })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateDocument(token, id, {
+              folderId: folderId ?? undefined,
+              clearFolder: folderId === null,
+            }),
+          )
           const mapped = mapBackendDocument(updated)
           setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
           const targetFolder = folders.find((f) => f.id === folderId)
@@ -824,15 +825,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [folders, getValidToken, handleApiFailure, pushToast],
+    [folders, handleApiFailure, pushToast, runWithAuth],
   )
 
   const setDocumentTags = useCallback(
     async (id: string, tagIds: string[]) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.replaceDocumentTags(token, id, tagIds)
+          const updated = await runWithAuth((token) =>
+            docbackApi.replaceDocumentTags(token, id, tagIds),
+          )
           const mapped = mapBackendDocument(updated)
           setDocuments((prev) => prev.map((d) => (d.id === id ? mapped : d)))
           pushToast({
@@ -842,6 +844,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           })
         } catch (error) {
           handleApiFailure(error, 'Failed to update document tags')
+          if (error instanceof StaleAuthOperationError) {
+            return
+          }
           throw error
         }
         return
@@ -855,16 +860,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast, tags],
+    [handleApiFailure, pushToast, runWithAuth, tags],
   )
 
   const deleteDocument = useCallback(
     async (id: string) => {
       const target = documents.find((d) => d.id === id)
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          await docbackApi.deleteDocument(token, id)
+          await runWithAuth((token) => docbackApi.deleteDocument(token, id))
           setDocuments((prev) => prev.filter((doc) => doc.id !== id))
           setReminders((prev) =>
             prev.map((rem) =>
@@ -902,22 +906,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [documents, getValidToken, handleApiFailure, pushToast, recordActivity],
+    [documents, handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const getDocumentSignedUrl = useCallback(
     async (docId: string): Promise<string | null> => {
       if (!isApiMode) return null
-      const token = await getValidToken()
       try {
-        const signed = await docbackApi.createDownloadLink(token, docId)
+        const signed = await runWithAuth((token) => docbackApi.createDownloadLink(token, docId))
         return signed.signedUrl
       } catch (error) {
         handleApiFailure(error, 'Failed to generate download link')
         return null
       }
     },
-    [getValidToken, handleApiFailure],
+    [handleApiFailure, runWithAuth],
   )
 
   const simulateDownloadDocument = useCallback(
@@ -951,13 +954,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       color: FolderItem['color'] = 'blue',
     ): Promise<FolderItem> => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const created = await docbackApi.createFolder(token, {
-            name: name.trim(),
-            description: description?.trim() || undefined,
-            color,
-          })
+          const created = await runWithAuth((token) =>
+            docbackApi.createFolder(token, {
+              name: name.trim(),
+              description: description?.trim() || undefined,
+              color,
+            }),
+          )
           const mapped = mapBackendFolder(created)
           setFolders((prev) => [mapped, ...prev])
           pushToast({
@@ -990,7 +994,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [getValidToken, handleApiFailure, pushToast, recordActivity],
+    [handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const renameFolder = useCallback(
@@ -999,9 +1003,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!trimmed) return
 
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateFolder(token, id, { name: trimmed })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateFolder(token, id, { name: trimmed }),
+          )
           const mapped = mapBackendFolder(updated)
           setFolders((prev) => prev.map((f) => (f.id === id ? mapped : f)))
           pushToast({
@@ -1028,16 +1033,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const deleteFolder = useCallback(
     async (id: string) => {
       const target = folders.find((f) => f.id === id)
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          await docbackApi.deleteFolder(token, id)
+          await runWithAuth((token) => docbackApi.deleteFolder(token, id))
           setFolders((prev) => prev.filter((f) => f.id !== id))
           setDocuments((prev) =>
             prev.map((doc) => (doc.folderId === id ? { ...doc, folderId: null } : doc)),
@@ -1067,7 +1071,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [folders, getValidToken, handleApiFailure, pushToast],
+    [folders, handleApiFailure, pushToast, runWithAuth],
   )
 
   const createCategory = useCallback(
@@ -1078,12 +1082,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
 
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const created = await docbackApi.createCategory(token, {
-            name: trimmed,
-            description: description?.trim() || undefined,
-          })
+          const created = await runWithAuth((token) =>
+            docbackApi.createCategory(token, {
+              name: trimmed,
+              description: description?.trim() || undefined,
+            }),
+          )
           const mapped = mapBackendCategory(created)
           setCategories((prev) => [...prev, mapped])
           pushToast({
@@ -1130,7 +1135,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [categories, getValidToken, handleApiFailure, pushToast, recordActivity],
+    [categories, handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const deleteCategory = useCallback(
@@ -1143,10 +1148,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
 
       if (isApiMode) {
-        const token = await getValidToken()
+        const opGeneration = supabaseAuthClient.getSessionGeneration()
         try {
-          await docbackApi.deleteCategory(token, id)
+          await runWithAuth((token) => docbackApi.deleteCategory(token, id))
           await refreshWorkspaceData()
+          if (supabaseAuthClient.getSessionGeneration() !== opGeneration) {
+            return
+          }
           pushToast({
             title: 'Category deleted',
             description: target
@@ -1156,6 +1164,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           })
         } catch (error) {
           handleApiFailure(error, 'Failed to delete category')
+          if (error instanceof StaleAuthOperationError) {
+            return
+          }
           throw error
         }
         return
@@ -1183,7 +1194,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [categories, getValidToken, handleApiFailure, pushToast, recordActivity, refreshWorkspaceData],
+    [categories, handleApiFailure, pushToast, recordActivity, refreshWorkspaceData, runWithAuth],
   )
 
   const createTag = useCallback(
@@ -1194,9 +1205,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
 
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const created = await docbackApi.createTag(token, { name: trimmed, color })
+          const created = await runWithAuth((token) =>
+            docbackApi.createTag(token, { name: trimmed, color }),
+          )
           const mapped = mapBackendTag(created)
           setTags((prev) => [...prev, mapped].sort((a, b) => a.name.localeCompare(b.name)))
           pushToast({
@@ -1232,19 +1244,20 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [getValidToken, handleApiFailure, pushToast, recordActivity, tags],
+    [handleApiFailure, pushToast, recordActivity, runWithAuth, tags],
   )
 
   const updateTag = useCallback(
     async (id: string, input: { name?: string; color?: TagColor }) => {
       const trimmedName = input.name?.trim()
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateTag(token, id, {
-            name: trimmedName,
-            color: input.color,
-          })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateTag(token, id, {
+              name: trimmedName,
+              color: input.color,
+            }),
+          )
           const mapped = mapBackendTag(updated)
           setTags((prev) =>
             prev.map((t) => (t.id === id ? mapped : t)).sort((a, b) => a.name.localeCompare(b.name)),
@@ -1317,16 +1330,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast, tags],
+    [handleApiFailure, pushToast, runWithAuth, tags],
   )
 
   const deleteTag = useCallback(
     async (id: string) => {
       const target = tags.find((t) => t.id === id)
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          await docbackApi.deleteTag(token, id)
+          await runWithAuth((token) => docbackApi.deleteTag(token, id))
           setTags((prev) => prev.filter((t) => t.id !== id))
           setDocuments((prev) =>
             prev.map((doc) =>
@@ -1340,6 +1352,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           })
         } catch (error) {
           handleApiFailure(error, 'Failed to delete tag')
+          if (error instanceof StaleAuthOperationError) {
+            return
+          }
           throw error
         }
         return
@@ -1360,21 +1375,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [getValidToken, handleApiFailure, pushToast, recordActivity, tags],
+    [handleApiFailure, pushToast, recordActivity, runWithAuth, tags],
   )
 
   const addReminder = useCallback(
     async (input: AddReminderInput): Promise<ReminderItem> => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const created = await docbackApi.createReminder(token, {
-            title: input.title.trim(),
-            reminderType: input.type,
-            dueAt: input.dueAt,
-            documentId: input.linkedDocumentId,
-            notes: input.notes?.trim() || undefined,
-          })
+          const created = await runWithAuth((token) =>
+            docbackApi.createReminder(token, {
+              title: input.title.trim(),
+              reminderType: input.type,
+              dueAt: input.dueAt,
+              documentId: input.linkedDocumentId,
+              notes: input.notes?.trim() || undefined,
+            }),
+          )
           const mapped = mapBackendReminder(created)
           setReminders((prev) => [mapped, ...prev])
           pushToast({
@@ -1412,22 +1428,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return created
     },
-    [getValidToken, handleApiFailure, pushToast, recordActivity],
+    [handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const updateReminder = useCallback(
     async (id: string, input: UpdateReminderInput) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateReminder(token, id, {
-            title: input.title.trim(),
-            reminderType: input.type,
-            dueAt: input.dueAt,
-            documentId: input.linkedDocumentId ?? undefined,
-            clearDocument: input.linkedDocumentId === null,
-            notes: input.notes?.trim() ?? '',
-          })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateReminder(token, id, {
+              title: input.title.trim(),
+              reminderType: input.type,
+              dueAt: input.dueAt,
+              documentId: input.linkedDocumentId ?? undefined,
+              clearDocument: input.linkedDocumentId === null,
+              notes: input.notes?.trim() ?? '',
+            }),
+          )
           const mapped = mapBackendReminder(updated)
           setReminders((prev) => prev.map((r) => (r.id === id ? mapped : r)))
           pushToast({
@@ -1467,7 +1484,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast, recordActivity],
+    [handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const toggleReminderCompleted = useCallback(
@@ -1477,11 +1494,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const nextCompleted = !target.completed
 
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const updated = await docbackApi.updateReminder(token, id, {
-            completed: nextCompleted,
-          })
+          const updated = await runWithAuth((token) =>
+            docbackApi.updateReminder(token, id, {
+              completed: nextCompleted,
+            }),
+          )
           const mapped = mapBackendReminder(updated)
           setReminders((prev) => prev.map((r) => (r.id === id ? mapped : r)))
         } catch (error) {
@@ -1494,15 +1512,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         prev.map((rem) => (rem.id === id ? { ...rem, completed: nextCompleted } : rem)),
       )
     },
-    [getValidToken, handleApiFailure, reminders],
+    [handleApiFailure, reminders, runWithAuth],
   )
 
   const deleteReminder = useCallback(
     async (id: string) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          await docbackApi.deleteReminder(token, id)
+          await runWithAuth((token) => docbackApi.deleteReminder(token, id))
           setReminders((prev) => prev.filter((rem) => rem.id !== id))
           pushToast({
             title: 'Reminder deleted',
@@ -1520,17 +1537,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const createSimulatedBackup = useCallback(
     async (customName?: string): Promise<BackupRecord> => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const created = await docbackApi.createBackup(
-            token,
-            customName?.trim() || undefined,
+          const created = await runWithAuth((token) =>
+            docbackApi.createBackup(token, customName?.trim() || undefined),
           )
           const mapped = mapBackendBackup(created)
           setBackups((prev) => [mapped, ...prev])
@@ -1580,15 +1595,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return record
     },
-    [documents, folders.length, getValidToken, handleApiFailure, pushToast, recordActivity],
+    [documents, folders.length, handleApiFailure, pushToast, recordActivity, runWithAuth],
   )
 
   const simulateDownloadBackup = useCallback(
     async (backup: BackupRecord) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const signed = await docbackApi.createBackupDownloadLink(token, backup.id)
+          const signed = await runWithAuth((token) =>
+            docbackApi.createBackupDownloadLink(token, backup.id),
+          )
           window.open(signed.signedUrl, '_blank', 'noopener,noreferrer')
           pushToast({
             title: 'Backup download ready',
@@ -1607,7 +1623,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'default',
       })
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const restoreBackupArchive = useCallback(
@@ -1641,10 +1657,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      const token = await getValidToken()
+      const opGeneration = supabaseAuthClient.getSessionGeneration()
       try {
-        const result = await docbackApi.restoreBackup(token, backup.id, onConflict)
+        const result = await runWithAuth((token) =>
+          docbackApi.restoreBackup(token, backup.id, onConflict),
+        )
         await refreshWorkspaceData()
+        if (supabaseAuthClient.getSessionGeneration() !== opGeneration) {
+          throw new StaleAuthOperationError()
+        }
         pushToast({
           title: 'Backup restored',
           description: `Restored ${result.documentsRestored} document(s), ${result.foldersRestored} folder(s), and skipped ${result.documentsSkipped} existing document(s).`,
@@ -1656,7 +1677,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         throw error
       }
     },
-    [getValidToken, handleApiFailure, pushToast, refreshWorkspaceData],
+    [handleApiFailure, pushToast, refreshWorkspaceData, runWithAuth],
   )
 
   const simulateRestoreBackup = useCallback(
@@ -1671,9 +1692,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!isApiMode) {
         return backup.documentCount
       }
-      const token = await getValidToken()
       try {
-        const validation = await docbackApi.validateBackupRestore(token, backup.id)
+        const validation = await runWithAuth((token) =>
+          docbackApi.validateBackupRestore(token, backup.id),
+        )
         setBackups((prev) =>
           prev.map((b) =>
             b.id === backup.id ? { ...b, status: 'Validated (Ready)' } : b,
@@ -1686,11 +1708,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         })
         return validation.fileCount
       } catch (error) {
+        if (error instanceof StaleAuthOperationError) {
+          return 0
+        }
         handleApiFailure(error, 'Archive validation failed')
         throw error
       }
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const restoreBackupFromZipFile = useCallback(
@@ -1701,10 +1726,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!isApiMode) {
         throw new Error('ZIP file restoration requires API mode (VITE_DATA_MODE=api).')
       }
-      const token = await getValidToken()
+      const opGeneration = supabaseAuthClient.getSessionGeneration()
       try {
-        const result = await docbackApi.restoreUploadedBackup(token, file, onConflict)
+        const result = await runWithAuth((token) =>
+          docbackApi.restoreUploadedBackup(token, file, onConflict),
+        )
         await refreshWorkspaceData()
+        if (supabaseAuthClient.getSessionGeneration() !== opGeneration) {
+          throw new StaleAuthOperationError()
+        }
         pushToast({
           title: 'ZIP archive restored',
           description: `Restored ${result.documentsRestored} document(s), ${result.foldersRestored} folder(s), and skipped ${result.documentsSkipped} existing document(s).`,
@@ -1716,21 +1746,22 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         throw error
       }
     },
-    [getValidToken, handleApiFailure, pushToast, refreshWorkspaceData],
+    [handleApiFailure, pushToast, refreshWorkspaceData, runWithAuth],
   )
 
   const updateProfile = useCallback(
     async (updated: Omit<StudentProfile, 'avatarInitials'>) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const saved = await docbackApi.updateProfile(token, {
-            fullName: updated.fullName,
-            educationLevel: updated.educationLevel,
-            institution: updated.institution,
-            academicYear: updated.academicYear,
-            studentIdLabel: updated.studentIdLabel,
-          })
+          const saved = await runWithAuth((token) =>
+            docbackApi.updateProfile(token, {
+              fullName: updated.fullName,
+              educationLevel: updated.educationLevel,
+              institution: updated.institution,
+              academicYear: updated.academicYear,
+              studentIdLabel: updated.studentIdLabel,
+            }),
+          )
           const mapped = mapBackendProfile(saved)
           setProfile(mapped.profile)
           pushToast({
@@ -1754,22 +1785,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [getValidToken, handleApiFailure, pushToast],
+    [handleApiFailure, pushToast, runWithAuth],
   )
 
   const updateNotificationPrefs = useCallback(
     async (prefs: NotificationPreferences) => {
       if (isApiMode) {
-        const token = await getValidToken()
         try {
-          const saved = await docbackApi.updateProfile(token, {
-            fullName: profile.fullName || 'DocBack Student',
-            educationLevel: profile.educationLevel,
-            institution: profile.institution,
-            academicYear: profile.academicYear,
-            studentIdLabel: profile.studentIdLabel,
-            notificationPreferences: { ...prefs },
-          })
+          const saved = await runWithAuth((token) =>
+            docbackApi.updateProfile(token, {
+              fullName: profile.fullName || 'DocBack Student',
+              educationLevel: profile.educationLevel,
+              institution: profile.institution,
+              academicYear: profile.academicYear,
+              studentIdLabel: profile.studentIdLabel,
+              notificationPreferences: { ...prefs },
+            }),
+          )
           const mapped = mapBackendProfile(saved)
           setNotificationPrefs(mapped.prefs)
           pushToast({
@@ -1791,7 +1823,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
     },
     [
-      getValidToken,
       handleApiFailure,
       profile.academicYear,
       profile.educationLevel,
@@ -1799,6 +1830,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       profile.institution,
       profile.studentIdLabel,
       pushToast,
+      runWithAuth,
     ],
   )
 

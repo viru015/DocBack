@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient'
+import { apiRequest } from './apiClient.ts'
 
 export interface BackendPagedResponse<T> {
   items: T[]
@@ -148,13 +148,14 @@ export interface BackendActivityLog {
   createdAt: string
 }
 
-export const docbackApi = {
-  checkHealth(): Promise<{ status: string; service: string; timestamp: string }> {
-    return apiRequest('/api/health')
-  },
+export function createDocbackApi(requestImpl: typeof apiRequest = apiRequest) {
+  return {
+    checkHealth(): Promise<{ status: string; service: string; timestamp: string }> {
+      return requestImpl('/api/health')
+    },
 
   getProfile(token: string): Promise<BackendProfile> {
-    return apiRequest('/api/profile', { token })
+    return requestImpl('/api/profile', { token })
   },
   updateProfile(
     token: string,
@@ -167,7 +168,7 @@ export const docbackApi = {
       notificationPreferences?: Record<string, boolean>
     },
   ): Promise<BackendProfile> {
-    return apiRequest('/api/profile', { method: 'PUT', token, body: payload })
+    return requestImpl('/api/profile', { method: 'PUT', token, body: payload })
   },
 
   listDocuments(
@@ -195,7 +196,7 @@ export const docbackApi = {
     if (params.page !== undefined) q.set('page', String(params.page))
     if (params.size !== undefined) q.set('size', String(params.size))
     const suffix = q.toString() ? `?${q.toString()}` : ''
-    return apiRequest(`/api/documents${suffix}`, { token })
+    return requestImpl(`/api/documents${suffix}`, { token })
   },
 
   uploadDocument(
@@ -223,7 +224,7 @@ export const docbackApi = {
       payload.tagIds.forEach((tagId) => formData.append('tagIds', tagId))
     }
 
-    return apiRequest('/api/documents', {
+    return requestImpl('/api/documents', {
       method: 'POST',
       token,
       body: formData,
@@ -232,7 +233,7 @@ export const docbackApi = {
   },
 
   getDocument(token: string, id: string): Promise<BackendDocument> {
-    return apiRequest(`/api/documents/${encodeURIComponent(id)}`, { token })
+    return requestImpl(`/api/documents/${encodeURIComponent(id)}`, { token })
   },
 
   updateDocument(
@@ -240,7 +241,7 @@ export const docbackApi = {
     id: string,
     payload: Record<string, unknown>,
   ): Promise<BackendDocument> {
-    return apiRequest(`/api/documents/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/documents/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       token,
       body: payload,
@@ -248,87 +249,87 @@ export const docbackApi = {
   },
 
   deleteDocument(token: string, id: string): Promise<void> {
-    return apiRequest(`/api/documents/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/documents/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       token,
     })
   },
 
   createDownloadLink(token: string, id: string): Promise<BackendSignedDownload> {
-    return apiRequest(`/api/documents/${encodeURIComponent(id)}/download`, {
+    return requestImpl(`/api/documents/${encodeURIComponent(id)}/download`, {
       method: 'POST',
       token,
     })
   },
 
   listFolders(token: string): Promise<BackendFolder[]> {
-    return apiRequest('/api/folders', { token })
+    return requestImpl('/api/folders', { token })
   },
   createFolder(
     token: string,
     payload: { name: string; description?: string; color?: string; parentFolderId?: string | null },
   ): Promise<BackendFolder> {
-    return apiRequest('/api/folders', { method: 'POST', token, body: payload })
+    return requestImpl('/api/folders', { method: 'POST', token, body: payload })
   },
   updateFolder(
     token: string,
     id: string,
     payload: Record<string, unknown>,
   ): Promise<BackendFolder> {
-    return apiRequest(`/api/folders/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/folders/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       token,
       body: payload,
     })
   },
   deleteFolder(token: string, id: string): Promise<void> {
-    return apiRequest(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE', token })
+    return requestImpl(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE', token })
   },
 
   listCategories(token: string): Promise<BackendCategory[]> {
-    return apiRequest('/api/categories', { token })
+    return requestImpl('/api/categories', { token })
   },
   createCategory(
     token: string,
     payload: { name: string; description?: string },
   ): Promise<BackendCategory> {
-    return apiRequest('/api/categories', { method: 'POST', token, body: payload })
+    return requestImpl('/api/categories', { method: 'POST', token, body: payload })
   },
   deleteCategory(token: string, id: string): Promise<void> {
-    return apiRequest(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE', token })
+    return requestImpl(`/api/categories/${encodeURIComponent(id)}`, { method: 'DELETE', token })
   },
 
   listTags(token: string): Promise<BackendTag[]> {
-    return apiRequest('/api/tags', { token })
+    return requestImpl('/api/tags', { token })
   },
   createTag(
     token: string,
     payload: { name: string; color?: string },
   ): Promise<BackendTag> {
-    return apiRequest('/api/tags', { method: 'POST', token, body: payload })
+    return requestImpl('/api/tags', { method: 'POST', token, body: payload })
   },
   updateTag(
     token: string,
     id: string,
     payload: { name?: string; color?: string },
   ): Promise<BackendTag> {
-    return apiRequest(`/api/tags/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/tags/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       token,
       body: payload,
     })
   },
   deleteTag(token: string, id: string): Promise<void> {
-    return apiRequest(`/api/tags/${encodeURIComponent(id)}`, { method: 'DELETE', token })
+    return requestImpl(`/api/tags/${encodeURIComponent(id)}`, { method: 'DELETE', token })
   },
   attachDocumentTag(token: string, documentId: string, tagId: string): Promise<BackendDocument> {
-    return apiRequest(
+    return requestImpl(
       `/api/documents/${encodeURIComponent(documentId)}/tags/${encodeURIComponent(tagId)}`,
       { method: 'POST', token },
     )
   },
   detachDocumentTag(token: string, documentId: string, tagId: string): Promise<BackendDocument> {
-    return apiRequest(
+    return requestImpl(
       `/api/documents/${encodeURIComponent(documentId)}/tags/${encodeURIComponent(tagId)}`,
       { method: 'DELETE', token },
     )
@@ -338,7 +339,7 @@ export const docbackApi = {
     documentId: string,
     tagIds: string[],
   ): Promise<BackendDocument> {
-    return apiRequest(`/api/documents/${encodeURIComponent(documentId)}/tags`, {
+    return requestImpl(`/api/documents/${encodeURIComponent(documentId)}/tags`, {
       method: 'PUT',
       token,
       body: { tagIds },
@@ -346,7 +347,7 @@ export const docbackApi = {
   },
 
   listReminders(token: string): Promise<BackendReminder[]> {
-    return apiRequest('/api/reminders', { token })
+    return requestImpl('/api/reminders', { token })
   },
   createReminder(
     token: string,
@@ -358,38 +359,38 @@ export const docbackApi = {
       notes?: string
     },
   ): Promise<BackendReminder> {
-    return apiRequest('/api/reminders', { method: 'POST', token, body: payload })
+    return requestImpl('/api/reminders', { method: 'POST', token, body: payload })
   },
   updateReminder(
     token: string,
     id: string,
     payload: Record<string, unknown>,
   ): Promise<BackendReminder> {
-    return apiRequest(`/api/reminders/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/reminders/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       token,
       body: payload,
     })
   },
   deleteReminder(token: string, id: string): Promise<void> {
-    return apiRequest(`/api/reminders/${encodeURIComponent(id)}`, {
+    return requestImpl(`/api/reminders/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       token,
     })
   },
 
   listBackups(token: string): Promise<BackendBackupRecord[]> {
-    return apiRequest('/api/backups', { token })
+    return requestImpl('/api/backups', { token })
   },
   createBackup(token: string, name?: string): Promise<BackendBackupRecord> {
-    return apiRequest('/api/backups', {
+    return requestImpl('/api/backups', {
       method: 'POST',
       token,
       body: name ? { name } : {},
     })
   },
   createBackupDownloadLink(token: string, id: string): Promise<BackendSignedDownload> {
-    return apiRequest(`/api/backups/${encodeURIComponent(id)}/download`, {
+    return requestImpl(`/api/backups/${encodeURIComponent(id)}/download`, {
       method: 'POST',
       token,
     })
@@ -398,7 +399,7 @@ export const docbackApi = {
     token: string,
     id: string,
   ): Promise<BackendBackupRestoreValidation> {
-    return apiRequest(`/api/backups/${encodeURIComponent(id)}/validate-restore`, {
+    return requestImpl(`/api/backups/${encodeURIComponent(id)}/validate-restore`, {
       method: 'POST',
       token,
     })
@@ -408,7 +409,7 @@ export const docbackApi = {
     id: string,
     onConflict: 'SKIP' | 'FAIL' = 'SKIP',
   ): Promise<BackendBackupRestoreResponse> {
-    return apiRequest(`/api/backups/${encodeURIComponent(id)}/restore`, {
+    return requestImpl(`/api/backups/${encodeURIComponent(id)}/restore`, {
       method: 'POST',
       token,
       body: { onConflict },
@@ -421,7 +422,7 @@ export const docbackApi = {
   ): Promise<BackendBackupRestoreResponse> {
     const formData = new FormData()
     formData.append('file', file)
-    return apiRequest(
+    return requestImpl(
       `/api/backups/restore?onConflict=${encodeURIComponent(onConflict)}`,
       {
         method: 'POST',
@@ -437,6 +438,9 @@ export const docbackApi = {
     page = 0,
     size = 20,
   ): Promise<BackendPagedResponse<BackendActivityLog>> {
-    return apiRequest(`/api/activity?page=${page}&size=${size}`, { token })
+    return requestImpl(`/api/activity?page=${page}&size=${size}`, { token })
   },
+  }
 }
+
+export const docbackApi = createDocbackApi()

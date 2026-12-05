@@ -38,6 +38,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { DocumentCategory } from '@/types'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
 import { formatBytes, formatDate } from '@/utils/formatters'
@@ -153,20 +154,24 @@ export function DocumentPreviewPage() {
 
   const handleSaveEdit = async () => {
     if (!editTitle.trim()) return
-    await updateDocument(document.id, {
-      title: editTitle,
-      category: editCategory,
-      folderId: editFolderId === 'none' ? null : editFolderId,
-      issueDate: editIssueDate || undefined,
-      expiryDate: editExpiryDate || undefined,
-      description: editDescription || undefined,
-    })
-    const currentIds = (document.tags ?? []).map((t) => t.id).sort().join(',')
-    const nextIds = [...editTagIds].sort().join(',')
-    if (currentIds !== nextIds) {
-      await setDocumentTags(document.id, editTagIds)
+    try {
+      await updateDocument(document.id, {
+        title: editTitle,
+        category: editCategory,
+        folderId: editFolderId === 'none' ? null : editFolderId,
+        issueDate: editIssueDate || undefined,
+        expiryDate: editExpiryDate || undefined,
+        description: editDescription || undefined,
+      })
+      const currentIds = (document.tags ?? []).map((t) => t.id).sort().join(',')
+      const nextIds = [...editTagIds].sort().join(',')
+      if (currentIds !== nextIds) {
+        await setDocumentTags(document.id, editTagIds)
+      }
+      setEditOpen(false)
+    } catch (err) {
+      ignoreAlreadyReportedActionError(err)
     }
-    setEditOpen(false)
   }
 
   const detailsPanel = (

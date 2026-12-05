@@ -32,6 +32,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import {
+  getUserFacingActionError,
+  ignoreAlreadyReportedActionError,
+} from '@/services/authRequestRunner'
 import type { CategoryItem, DocumentCategory, TagColor, TagItem } from '@/types'
 import { CATEGORY_DESCRIPTIONS, DOCUMENT_CATEGORIES } from '@/utils/constants'
 import { formatBytes } from '@/utils/formatters'
@@ -107,7 +111,10 @@ export function CategoriesPage() {
       setDescription('')
       setCreateOpen(false)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to create category.')
+      const message = getUserFacingActionError(err, 'Unable to create category.')
+      if (message) {
+        setFormError(message)
+      }
     } finally {
       setIsCreating(false)
     }
@@ -146,7 +153,10 @@ export function CategoriesPage() {
       }
       setTagDialogOpen(false)
     } catch (err) {
-      setTagError(err instanceof Error ? err.message : 'Unable to save tag.')
+      const message = getUserFacingActionError(err, 'Unable to save tag.')
+      if (message) {
+        setTagError(message)
+      }
     } finally {
       setIsSavingTag(false)
     }
@@ -451,7 +461,7 @@ export function CategoriesPage() {
         variant="destructive"
         onConfirm={() => {
           if (deleteCategoryTarget) {
-            void deleteCategory(deleteCategoryTarget.id)
+            void deleteCategory(deleteCategoryTarget.id).catch(ignoreAlreadyReportedActionError)
           }
         }}
       />
@@ -472,7 +482,7 @@ export function CategoriesPage() {
         variant="destructive"
         onConfirm={() => {
           if (deleteTagTarget) {
-            void deleteTag(deleteTagTarget.id)
+            void deleteTag(deleteTagTarget.id).catch(ignoreAlreadyReportedActionError)
           }
         }}
       />

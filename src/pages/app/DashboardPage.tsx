@@ -31,6 +31,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
 import { useAppState } from '@/hooks/useAppState'
+import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
 import { formatBytes, formatDate, formatDateTime, getReminderStatus } from '@/utils/formatters'
 
@@ -109,7 +110,7 @@ export function DashboardPage() {
       setFolderError('Folder name must be at least 2 characters.')
       return
     }
-    createFolder(trimmed)
+    void createFolder(trimmed).catch(ignoreAlreadyReportedActionError)
     setNewFolderName('')
     setFolderError(null)
     setCreateFolderOpen(false)

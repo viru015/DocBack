@@ -27,6 +27,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { ReminderItem, ReminderType } from '@/types'
 import { REMINDER_TYPES } from '@/utils/constants'
 import { getReminderStatus } from '@/utils/formatters'
@@ -148,7 +149,7 @@ export function RemindersPage() {
     if (editingReminder) {
       updateReminder(editingReminder.id, payload)
     } else {
-      addReminder(payload)
+      void addReminder(payload).catch(ignoreAlreadyReportedActionError)
     }
     setDialogOpen(false)
     setEditingReminder(null)

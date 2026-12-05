@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { FolderItem } from '@/types'
 
 export function MyFoldersPage() {
@@ -68,7 +69,9 @@ export function MyFoldersPage() {
       setFormError('Folder name must be at least 2 characters.')
       return
     }
-    createFolder(folderName, folderDescription, folderColor)
+    void createFolder(folderName, folderDescription, folderColor).catch(
+      ignoreAlreadyReportedActionError,
+    )
     setFolderName('')
     setFolderDescription('')
     setFolderColor('blue')

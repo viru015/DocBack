@@ -21,6 +21,7 @@ import {
 } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import { getUserFacingActionError } from '@/services/authRequestRunner'
 import type { DocumentCategory, DocumentFileType } from '@/types'
 import { DOCUMENT_CATEGORIES, MAX_UPLOAD_SIZE_MB } from '@/utils/constants'
 import { resolveUniqueFileName, validateUploadFile } from '@/utils/formatters'
@@ -252,9 +253,13 @@ export function UploadDocumentPage() {
         reset()
         setSelectedFolderId(folders[0]?.id ?? 'none')
       } catch (err) {
-        setFileError(
-          err instanceof Error ? err.message : 'Upload failed against backend storage.',
+        const message = getUserFacingActionError(
+          err,
+          'Upload failed against backend storage.',
         )
+        if (message) {
+          setFileError(message)
+        }
       } finally {
         setIsApiUploading(false)
       }
