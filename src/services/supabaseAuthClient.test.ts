@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { getEnvConfigMismatchWarning } from '../config/env.ts'
 import {
+  OAuthCallbackError,
+  PKCE_VERIFIER_KEY,
   SESSION_KEY,
   SessionExpiredError,
   createSupabaseAuthClient,
@@ -261,4 +263,219 @@ test('getEnvConfigMismatchWarning flags remote backend paired with local Supabas
     supabaseAnonKey: 'anon',
   })
   assert.equal(validLocal, null)
+})
+
+test('startGoogleOAuth initiates PKCE Google authorize URL for localhost and production origins', async () => {
+  const storage = createMemoryStorage()
+  let currentOrigin = 'http://localhost:5173'
+  const navigatedUrls: string[] = []
+  const now = 1_700_000_000_000
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({
+      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseAnonKey: 'anon-key',
+    }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => currentOrigin,
+    fetchImpl: globalThis.fetch,
+    navigateTo: (url) => navigatedUrls.push(url),
+  })
+
+  const localAuthorize = await client.startGoogleOAuth()
+  const localUrl = new URL(localAuthorize)
+  assert.equal(localUrl.origin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(localUrl.pathname, '/auth/v1/authorize')
+  assert.equal(localUrl.searchParams.get('provider'), 'google')
+  assert.equal(localUrl.searchParams.get('redirect_to'), 'http://localhost:5173/auth/callback')
+  assert.equal(localUrl.searchParams.get('code_challenge_method'), 's256')
+
+  const challenge = localUrl.searchParams.get('code_challenge')
+  assert.ok(challenge && challenge.length >= 43)
+
+  const pkceRaw = storage.getItem(PKCE_VERIFIER_KEY)
+  assert.ok(pkceRaw)
+  const pkce = JSON.parse(pkceRaw) as { codeVerifier: string; authOrigin: string; redirectTo: string }
+  assert.equal(pkce.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(pkce.redirectTo, 'http://localhost:5173/auth/callback')
+
+  // Verify challenge matches BASE64URL(SHA256(codeVerifier))
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(pkce.codeVerifier),
+  )
+  const expectedChallenge = Buffer.from(digest)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '')
+  assert.equal(challenge, expectedChallenge)
+  assert.equal(navigatedUrls[0], localAuthorize)
+
+  // Verify dynamic Vercel production origin without hardcoding
+  currentOrigin = 'https://docback.vercel.app'
+  const prodAuthorize = await client.startGoogleOAuth()
+  const prodUrl = new URL(prodAuthorize)
+  assert.equal(prodUrl.searchParams.get('redirect_to'), 'https://docback.vercel.app/auth/callback')
+})
+
+test('completeOAuthCallback exchanges PKCE code once, binds session origin, and supports StrictMode dedup', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let pkceCalls = 0
+  let capturedBody: { auth_code?: string; code_verifier?: string } = {}
+
+  const strictWindowFetch = (async function (
+    this: unknown,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) {
+    if (this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+    }
+    const url = String(input)
+    assert.equal(url, 'https://xwudgdxctxfvudxilwrg.supabase.co/auth/v1/token?grant_type=pkce')
+    assert.equal(init?.method, 'POST')
+    pkceCalls++
+    capturedBody = JSON.parse(String(init?.body))
+    await new Promise((r) => setTimeout(r, 15))
+    return new Response(
+      JSON.stringify({
+        access_token: 'google-access-jwt',
+        refresh_token: 'google-refresh-token',
+        expires_in: 3600,
+        user: {
+          id: '33333333-3333-3333-3333-333333333333',
+          email: 'oauth.student@gmail.com',
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as typeof fetch
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({
+      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseAnonKey: 'hosted-anon-key',
+    }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: strictWindowFetch,
+    navigateTo: () => {},
+  })
+
+  await client.startGoogleOAuth()
+  const storedPkce = JSON.parse(storage.getItem(PKCE_VERIFIER_KEY)!) as { codeVerifier: string }
+
+  // Simulate React StrictMode / double callback mount invoking exchange concurrently & sequentially
+  const [s1, s2] = await Promise.all([
+    client.completeOAuthCallback('http://localhost:5173/auth/callback?code=oauth-auth-code-123'),
+    client.completeOAuthCallback('http://localhost:5173/auth/callback?code=oauth-auth-code-123'),
+  ])
+  const s3 = await client.completeOAuthCallback(
+    'http://localhost:5173/auth/callback?code=oauth-auth-code-123',
+  )
+
+  assert.equal(pkceCalls, 1)
+  assert.equal(capturedBody.auth_code, 'oauth-auth-code-123')
+  assert.equal(capturedBody.code_verifier, storedPkce.codeVerifier)
+  assert.equal(s1.accessToken, 'google-access-jwt')
+  assert.equal(s1.refreshToken, 'google-refresh-token')
+  assert.equal(s1.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(s2.accessToken, 'google-access-jwt')
+  assert.equal(s3.accessToken, 'google-access-jwt')
+  assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
+
+  const persisted = client.getStoredSession()
+  assert.equal(persisted?.accessToken, 'google-access-jwt')
+  assert.equal(persisted?.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+})
+
+test('completeOAuthCallback handles cancellation, OAuth errors, missing/expired PKCE, and origin mismatch', async () => {
+  const storage = createMemoryStorage()
+  let now = 1_700_000_000_000
+  let configuredUrl = 'https://xwudgdxctxfvudxilwrg.supabase.co'
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({
+      supabaseUrl: configuredUrl,
+      supabaseAnonKey: 'hosted-anon-key',
+    }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          error: 'invalid_grant',
+          error_description: 'Authorization code expired',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch,
+    navigateTo: () => {},
+  })
+
+  // 1. User cancelled consent
+  await client.startGoogleOAuth()
+  await assert.rejects(
+    () =>
+      client.completeOAuthCallback(
+        'http://localhost:5173/auth/callback?error=access_denied&error_description=User+denied+access',
+      ),
+    (err: unknown) => err instanceof OAuthCallbackError && err.isCancelled === true,
+  )
+  assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
+
+  // 2. Hash fragment provider error
+  await assert.rejects(
+    () =>
+      client.completeOAuthCallback(
+        'http://localhost:5173/auth/callback#error=server_error&error_description=OAuth+provider+unavailable',
+      ),
+    (err: unknown) =>
+      err instanceof OAuthCallbackError &&
+      err.isCancelled === false &&
+      err.message.includes('OAuth provider unavailable'),
+  )
+
+  // 3. Missing code
+  await assert.rejects(
+    () => client.completeOAuthCallback('http://localhost:5173/auth/callback'),
+    (err: unknown) => err instanceof OAuthCallbackError && err.message.includes('Missing authorization code'),
+  )
+
+  // 4. Missing PKCE verifier
+  await assert.rejects(
+    () => client.completeOAuthCallback('http://localhost:5173/auth/callback?code=abc'),
+    (err: unknown) => err instanceof OAuthCallbackError && err.message.includes('missing or expired'),
+  )
+
+  // 5. Expired PKCE verifier (>15 minutes)
+  await client.startGoogleOAuth()
+  now += 16 * 60 * 1000
+  await assert.rejects(
+    () => client.completeOAuthCallback('http://localhost:5173/auth/callback?code=expired-pkce'),
+    (err: unknown) => err instanceof OAuthCallbackError && err.message.includes('expired'),
+  )
+  assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
+
+  // 6. Origin mismatch during OAuth flow
+  await client.startGoogleOAuth()
+  configuredUrl = 'http://127.0.0.1:54321'
+  await assert.rejects(
+    () => client.completeOAuthCallback('http://localhost:5173/auth/callback?code=mismatch-code'),
+    (err: unknown) => err instanceof OAuthCallbackError && err.message.includes('origin changed'),
+  )
+  configuredUrl = 'https://xwudgdxctxfvudxilwrg.supabase.co'
+
+  // 7. Server-side code exchange rejection clears verifier
+  await client.startGoogleOAuth()
+  await assert.rejects(
+    () => client.completeOAuthCallback('http://localhost:5173/auth/callback?code=used-code'),
+    (err: unknown) =>
+      err instanceof OAuthCallbackError && err.message.includes('Authorization code expired'),
+  )
+  assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
 })

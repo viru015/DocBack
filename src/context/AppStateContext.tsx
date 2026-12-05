@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -218,6 +219,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       ? supabaseAuthClient.hasValidOrRefreshableSession()
       : storageService.getDemoAuthenticated(),
   )
+  const isAuthenticatedRef = useRef(isAuthenticated)
+  useEffect(() => {
+    isAuthenticatedRef.current = isAuthenticated
+  }, [isAuthenticated])
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false)
   const [isWakingBackend, setIsWakingBackend] = useState<boolean>(false)
   const [dataError, setDataError] = useState<string | null>(null)
@@ -539,6 +544,33 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       return { requiresEmailConfirmation: false }
     },
     [pushToast],
+  )
+
+  const loginWithGoogleApi = useCallback(async () => {
+    if (!isApiMode) {
+      throw new Error('Google OAuth requires API mode.')
+    }
+    await supabaseAuthClient.startGoogleOAuth()
+  }, [])
+
+  const completeGoogleOAuthApi = useCallback(
+    async (callbackUrl: string) => {
+      if (!isApiMode) {
+        throw new Error('Google OAuth callback handling requires API mode.')
+      }
+      await supabaseAuthClient.completeOAuthCallback(callbackUrl)
+      if (isAuthenticatedRef.current) {
+        await refreshWorkspaceData()
+      } else {
+        setIsAuthenticated(true)
+      }
+      pushToast({
+        title: 'Signed in with Google',
+        description: 'Connected cleanly to your DocBack account.',
+        variant: 'success',
+      })
+    },
+    [pushToast, refreshWorkspaceData],
   )
 
   const logoutDemo = useCallback(() => {
@@ -1829,6 +1861,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       registerDemo,
       loginApi,
       registerApi,
+      loginWithGoogleApi,
+      completeGoogleOAuthApi,
       logoutDemo,
       addDocument,
       updateDocument,
@@ -1885,6 +1919,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       registerDemo,
       loginApi,
       registerApi,
+      loginWithGoogleApi,
+      completeGoogleOAuthApi,
       logoutDemo,
       addDocument,
       updateDocument,

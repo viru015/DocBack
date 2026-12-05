@@ -1,7 +1,10 @@
 import { appEnv } from '../config/env.ts'
 
 export const SESSION_KEY = 'docback_supabase_session_v1'
+export const PKCE_VERIFIER_KEY = 'docback_supabase_pkce_v1'
+export const OAUTH_CALLBACK_PATH = '/auth/callback'
 const REFRESH_LEEWAY_MS = 60_000
+const PKCE_TTL_MS = 15 * 60 * 1000
 
 export interface SupabaseAuthSession {
   accessToken: string
@@ -21,6 +24,18 @@ export class SessionExpiredError extends Error {
   }
 }
 
+export class OAuthCallbackError extends Error {
+  readonly isCancelled: boolean
+  readonly code?: string
+
+  constructor(message: string, options?: { isCancelled?: boolean; code?: string }) {
+    super(message)
+    this.name = 'OAuthCallbackError'
+    this.isCancelled = Boolean(options?.isCancelled)
+    this.code = options?.code
+  }
+}
+
 export interface StorageLike {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
@@ -33,6 +48,8 @@ export interface SupabaseAuthClientDeps {
   fetchImpl: typeof fetch
   nowMs: () => number
   getOrigin: () => string | null
+  navigateTo?: (url: string) => void
+  cryptoImpl?: Crypto
 }
 
 function resolveBrowserStorage(): StorageLike | null {
@@ -49,6 +66,27 @@ function resolveBrowserOrigin(): string | null {
   } catch {
     return null
   }
+}
+
+function defaultNavigateTo(url: string): void {
+  if (typeof window !== 'undefined' && window.location) {
+    window.location.assign(url)
+  }
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i])
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+}
+
+interface StoredPkceState {
+  codeVerifier: string
+  authOrigin: string
+  redirectTo: string
+  createdAt: number
 }
 
 function buildSessionFromAuthPayload(
@@ -86,6 +124,8 @@ function buildSessionFromAuthPayload(
 
 export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
   let inFlightRefresh: Promise<SupabaseAuthSession> | null = null
+  const inFlightOAuthExchanges = new Map<string, Promise<SupabaseAuthSession>>()
+  const completedOAuthCodes = new Map<string, SupabaseAuthSession>()
 
   // Native browser Window.fetch throws "Illegal invocation" when invoked as a property of `deps`.
   const invokeFetch: typeof fetch = (input, init) => deps.fetchImpl.call(globalThis, input, init)
@@ -155,6 +195,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
   }
 
   function clearSession(): void {
+    completedOAuthCodes.clear()
     const storage = deps.getStorage()
     if (!storage) return
     try {
@@ -162,6 +203,58 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     } catch {
       // ignore
     }
+  }
+
+  function clearPkceState(): void {
+    const storage = deps.getStorage()
+    if (!storage) return
+    try {
+      storage.removeItem(PKCE_VERIFIER_KEY)
+    } catch {
+      // ignore
+    }
+  }
+
+  function getStoredPkceState(): StoredPkceState | null {
+    const storage = deps.getStorage()
+    if (!storage) return null
+    try {
+      const raw = storage.getItem(PKCE_VERIFIER_KEY)
+      if (!raw) return null
+      const parsed = JSON.parse(raw) as Partial<StoredPkceState>
+      if (
+        !parsed.codeVerifier ||
+        !parsed.authOrigin ||
+        typeof parsed.createdAt !== 'number'
+      ) {
+        storage.removeItem(PKCE_VERIFIER_KEY)
+        return null
+      }
+      return {
+        codeVerifier: parsed.codeVerifier,
+        authOrigin: parsed.authOrigin,
+        redirectTo: parsed.redirectTo || '',
+        createdAt: parsed.createdAt,
+      }
+    } catch {
+      storage.removeItem(PKCE_VERIFIER_KEY)
+      return null
+    }
+  }
+
+  async function generatePkcePair(): Promise<{ codeVerifier: string; codeChallenge: string }> {
+    const cryptoApi =
+      deps.cryptoImpl ?? (typeof globalThis !== 'undefined' ? globalThis.crypto : undefined)
+    if (!cryptoApi?.getRandomValues || !cryptoApi?.subtle) {
+      throw new Error('Browser Web Crypto API is unavailable for secure PKCE authentication.')
+    }
+    const randomBytes = new Uint8Array(32)
+    cryptoApi.getRandomValues(randomBytes)
+    const codeVerifier = toBase64Url(randomBytes)
+    const encoded = new TextEncoder().encode(codeVerifier)
+    const digest = await cryptoApi.subtle.digest('SHA-256', encoded)
+    const codeChallenge = toBase64Url(new Uint8Array(digest))
+    return { codeVerifier, codeChallenge }
   }
 
   function hasValidOrRefreshableSession(): boolean {
@@ -343,6 +436,173 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     }
   }
 
+  async function startGoogleOAuth(redirectPath = OAUTH_CALLBACK_PATH): Promise<string> {
+    const { supabaseUrl } = ensureAuthConfigured()
+    const origin = deps.getOrigin()
+    if (!origin) {
+      throw new Error('Browser origin is unavailable to construct the OAuth callback URL.')
+    }
+    const storage = deps.getStorage()
+    if (!storage) {
+      throw new Error('Browser storage is unavailable to persist PKCE verification state.')
+    }
+
+    const redirectTo = new URL(redirectPath, origin).toString()
+    const { codeVerifier, codeChallenge } = await generatePkcePair()
+
+    const pkceState: StoredPkceState = {
+      codeVerifier,
+      authOrigin: supabaseUrl,
+      redirectTo,
+      createdAt: deps.nowMs(),
+    }
+    storage.setItem(PKCE_VERIFIER_KEY, JSON.stringify(pkceState))
+
+    const authorizeUrl = new URL(`${supabaseUrl}/auth/v1/authorize`)
+    authorizeUrl.searchParams.set('provider', 'google')
+    authorizeUrl.searchParams.set('redirect_to', redirectTo)
+    authorizeUrl.searchParams.set('code_challenge', codeChallenge)
+    authorizeUrl.searchParams.set('code_challenge_method', 's256')
+
+    const finalUrl = authorizeUrl.toString()
+    const navigate = deps.navigateTo ?? defaultNavigateTo
+    navigate(finalUrl)
+    return finalUrl
+  }
+
+  async function completeOAuthCallback(callbackUrl: string): Promise<SupabaseAuthSession> {
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(callbackUrl)
+    } catch {
+      throw new OAuthCallbackError('Invalid OAuth callback URL.')
+    }
+
+    const queryParams = parsedUrl.searchParams
+    const rawHash = parsedUrl.hash.startsWith('#') ? parsedUrl.hash.slice(1) : parsedUrl.hash
+    const hashParams = new URLSearchParams(rawHash)
+
+    const errorParam = queryParams.get('error') || hashParams.get('error')
+    const errorCode = queryParams.get('error_code') || hashParams.get('error_code') || undefined
+    const errorDescription =
+      queryParams.get('error_description') || hashParams.get('error_description')
+
+    if (errorParam || errorCode || errorDescription) {
+      clearPkceState()
+      if (errorParam === 'access_denied') {
+        throw new OAuthCallbackError(
+          'Google sign-in was cancelled. You can try again or sign in with email and password.',
+          { isCancelled: true, code: errorCode || errorParam },
+        )
+      }
+      throw new OAuthCallbackError(
+        errorDescription || 'Google authentication failed. Please try signing in again.',
+        { isCancelled: false, code: errorCode || errorParam || undefined },
+      )
+    }
+
+    const authCode = queryParams.get('code')?.trim()
+    if (!authCode) {
+      throw new OAuthCallbackError(
+        'Missing authorization code in OAuth callback. Please start Google sign-in again.',
+      )
+    }
+
+    const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
+    const cacheKey = `${supabaseUrl}:${authCode}`
+
+    const completed = completedOAuthCodes.get(cacheKey)
+    if (completed) {
+      return completed
+    }
+    const existingExchange = inFlightOAuthExchanges.get(cacheKey)
+    if (existingExchange) {
+      return existingExchange
+    }
+
+    const executeExchange = async (): Promise<SupabaseAuthSession> => {
+      const pkce = getStoredPkceState()
+      if (!pkce) {
+        throw new OAuthCallbackError(
+          'Google sign-in verification state is missing or expired. Please start sign-in again.',
+        )
+      }
+      if (pkce.authOrigin !== supabaseUrl) {
+        clearPkceState()
+        throw new OAuthCallbackError(
+          'The Supabase authentication origin changed during Google sign-in. Please try again.',
+        )
+      }
+      if (deps.nowMs() - pkce.createdAt > PKCE_TTL_MS) {
+        clearPkceState()
+        throw new OAuthCallbackError('Your Google sign-in attempt expired. Please try again.')
+      }
+
+      let res: Response
+      try {
+        res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=pkce`, {
+          method: 'POST',
+          headers: {
+            apikey: supabaseAnonKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            auth_code: authCode,
+            code_verifier: pkce.codeVerifier,
+          }),
+        })
+      } catch {
+        throw new OAuthCallbackError(
+          'Unable to reach the authentication server to complete Google sign-in.',
+        )
+      }
+
+      const data = (await res.json().catch(() => ({}))) as {
+        access_token?: string
+        refresh_token?: string
+        expires_at?: number
+        expires_in?: number
+        user?: { id?: string; email?: string }
+        error?: string
+        error_description?: string
+        msg?: string
+      }
+
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          clearPkceState()
+        }
+        throw new OAuthCallbackError(
+          data.error_description ||
+            data.msg ||
+            'Unable to complete Google authentication. Please try again.',
+          { code: data.error },
+        )
+      }
+
+      const session = buildSessionFromAuthPayload(
+        data,
+        { id: data.user?.id || '', email: data.user?.email || '' },
+        '',
+        deps.nowMs(),
+        supabaseUrl,
+      )
+      clearPkceState()
+      saveSession(session)
+      if (completedOAuthCodes.size > 10) {
+        completedOAuthCodes.clear()
+      }
+      completedOAuthCodes.set(cacheKey, session)
+      return session
+    }
+
+    const promise = executeExchange().finally(() => {
+      inFlightOAuthExchanges.delete(cacheKey)
+    })
+    inFlightOAuthExchanges.set(cacheKey, promise)
+    return promise
+  }
+
   async function signOut(accessToken?: string): Promise<void> {
     const { supabaseUrl, supabaseAnonKey } = deps.getConfig()
     if (supabaseUrl && supabaseAnonKey && accessToken) {
@@ -358,6 +618,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         // Always clear local session even if remote logout fails
       }
     }
+    clearPkceState()
     clearSession()
   }
 
@@ -371,6 +632,8 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     signInWithPassword,
     signUp,
     recoverPassword,
+    startGoogleOAuth,
+    completeOAuthCallback,
     signOut,
   }
 }

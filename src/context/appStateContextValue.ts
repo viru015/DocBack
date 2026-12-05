@@ -99,6 +99,8 @@ export interface AppStateContextValue {
     email: string,
     password: string,
   ) => Promise<{ requiresEmailConfirmation: boolean }>
+  loginWithGoogleApi: () => Promise<void>
+  completeGoogleOAuthApi: (callbackUrl: string) => Promise<void>
   logoutDemo: () => void
 
   // Document Actions
