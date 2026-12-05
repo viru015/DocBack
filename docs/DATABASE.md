@@ -36,3 +36,22 @@ Supabase Auth manages user identities and credentials in `auth.users`. DocBack d
 | --- | --- | --- | --- | --- |
 | `documents` | `false` | 10 MB (`10485760`) | `application/pdf`, `image/jpeg`, `image/jpg`, `image/png` | `(storage.foldername(name))[1] = auth.uid()::text` |
 | `backups` | `false` | 45 MB (`47185920`) | `application/zip`, `application/x-zip-compressed`, `application/gzip` | User read/delete only under `auth.uid()::text`; uploads reserved for backend `service_role` |
+
+## Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    PROFILES ||--o{ FOLDERS : owns
+    PROFILES ||--o{ CATEGORIES : owns
+    PROFILES ||--o{ DOCUMENTS : owns
+    PROFILES ||--o{ TAGS : owns
+    PROFILES ||--o{ REMINDERS : owns
+    PROFILES ||--o{ BACKUP_RECORDS : owns
+    PROFILES ||--o{ ACTIVITY_LOGS : owns
+    FOLDERS ||--o{ FOLDERS : parent_folder
+    FOLDERS ||--o{ DOCUMENTS : contains
+    CATEGORIES ||--o{ DOCUMENTS : classifies
+    DOCUMENTS ||--o{ DOCUMENT_TAGS : tagged
+    TAGS ||--o{ DOCUMENT_TAGS : applied_to
+    DOCUMENTS ||--o{ REMINDERS : referenced_by
+```

@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient.ts'
+import { DEFAULT_BACKUP_OPERATION_TIMEOUT_MS, apiRequest } from './apiClient.ts'
 
 export interface BackendPagedResponse<T> {
   items: T[]
@@ -390,11 +390,18 @@ export function createDocbackApi(requestImpl: typeof apiRequest = apiRequest) {
       method: 'POST',
       token,
       body: name ? { name } : {},
+      timeoutMs: DEFAULT_BACKUP_OPERATION_TIMEOUT_MS,
     })
   },
   createBackupDownloadLink(token: string, id: string): Promise<BackendSignedDownload> {
     return requestImpl(`/api/backups/${encodeURIComponent(id)}/download`, {
       method: 'POST',
+      token,
+    })
+  },
+  deleteBackup(token: string, id: string): Promise<void> {
+    return requestImpl(`/api/backups/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
       token,
     })
   },
@@ -405,6 +412,7 @@ export function createDocbackApi(requestImpl: typeof apiRequest = apiRequest) {
     return requestImpl(`/api/backups/${encodeURIComponent(id)}/validate-restore`, {
       method: 'POST',
       token,
+      timeoutMs: DEFAULT_BACKUP_OPERATION_TIMEOUT_MS,
     })
   },
   restoreBackup(
@@ -416,6 +424,7 @@ export function createDocbackApi(requestImpl: typeof apiRequest = apiRequest) {
       method: 'POST',
       token,
       body: { onConflict },
+      timeoutMs: DEFAULT_BACKUP_OPERATION_TIMEOUT_MS,
     })
   },
   restoreUploadedBackup(

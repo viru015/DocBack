@@ -87,6 +87,7 @@ try {
   assert.equal(ready.status, 200, `Readiness failed: ${ready.status}`)
   assert.equal(ready.body?.status, 'UP')
   assert.equal(ready.body?.database, 'UP')
+  assert.match(ready.headers.get('x-request-id') || '', /^[A-Za-z0-9._-]{6,64}$/)
 
   // 2. Create & confirm disposable smoke-test student account
   const email = `smoke-docback-${Date.now()}@example.edu`
@@ -190,6 +191,12 @@ try {
   })
   assert.equal(delCat.status, 204)
 
+  const delBackup = await reqJson(`${API_BASE}/api/backups/${backup.body.id}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  })
+  assert.equal(delBackup.status, 204, `Delete backup failed: ${JSON.stringify(delBackup.body)}`)
+
   const docsAfter = await reqJson(`${API_BASE}/api/documents?tagId=${tag.body.id}`, {
     headers: authHeaders,
   })
@@ -238,7 +245,7 @@ try {
           '/api/health/ready (database UP)',
           'password sign-in + refresh-token rotation',
           'custom category + tag + PDF upload + signed download URL',
-          'backup snapshot + document deletion + SKIP restore',
+          'backup snapshot + document deletion + SKIP restore + backup deletion',
           'custom category deletion reassigning document to Others',
           'free-tier >10 MB PDF and >45 MB backup ZIP rejection',
         ],

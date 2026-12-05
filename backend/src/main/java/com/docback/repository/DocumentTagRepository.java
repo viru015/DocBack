@@ -2,6 +2,7 @@ package com.docback.repository;
 
 import com.docback.entity.DocumentTag;
 import com.docback.entity.DocumentTagId;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -13,7 +14,12 @@ public interface DocumentTagRepository extends JpaRepository<DocumentTag, Docume
 
     List<DocumentTag> findAllByUserId(UUID userId);
 
+    List<DocumentTag> findAllByUserIdAndIdDocumentIdIn(UUID userId, Collection<UUID> documentIds);
+
     List<DocumentTag> findAllByUserIdAndIdDocumentId(UUID userId, UUID documentId);
+
+    @Query("SELECT dt.id.tagId, COUNT(dt) FROM DocumentTag dt WHERE dt.userId = :userId GROUP BY dt.id.tagId")
+    List<Object[]> countDocumentsByTagForUser(@Param("userId") UUID userId);
 
     long countByUserIdAndIdTagId(UUID userId, UUID tagId);
 

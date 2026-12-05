@@ -3,6 +3,7 @@ package com.docback.service;
 import com.docback.config.DocBackProperties;
 import com.docback.exception.BadRequestException;
 import com.docback.exception.StorageException;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -11,6 +12,8 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
@@ -36,12 +39,29 @@ public class ClamAvFileScanService implements FileScanService {
     @Override
     public ScanResult scan(String fileName, String mimeType, byte[] bytes) {
         structuralDelegate.scan(fileName, mimeType, bytes);
+        try (InputStream payloadStream = new ByteArrayInputStream(bytes)) {
+            return inspectStreamWithClamAv(payloadStream);
+        } catch (IOException ex) {
+            throw new StorageException("Malware scanner unavailable; upload rejected fail-closed.", ex);
+        }
+    }
 
+    @Override
+    public ScanResult scanFile(String fileName, String mimeType, Path file) {
+        structuralDelegate.scanFile(fileName, mimeType, file);
+        try (InputStream payloadStream = Files.newInputStream(file)) {
+            return inspectStreamWithClamAv(payloadStream);
+        } catch (IOException ex) {
+            throw new StorageException("Malware scanner unavailable; upload rejected fail-closed.", ex);
+        }
+    }
+
+    private ScanResult inspectStreamWithClamAv(InputStream payloadStream) {
         String host = properties.getScan().getClamavHost();
         int port = properties.getScan().getClamavPort();
         int timeoutMs = properties.getScan().getClamavTimeoutMs();
 
-        String reply = sendInstream(host, port, timeoutMs, bytes);
+        String reply = sendInstream(host, port, timeoutMs, payloadStream);
         if (reply.contains("FOUND")) {
             throw new BadRequestException("Uploaded document failed malware inspection.");
         }
@@ -51,7 +71,7 @@ public class ClamAvFileScanService implements FileScanService {
         return new ScanResult(true, "clamav-clean");
     }
 
-    private String sendInstream(String host, int port, int timeoutMs, byte[] bytes) {
+    private String sendInstream(String host, int port, int timeoutMs, InputStream payloadStream) {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
             socket.setSoTimeout(timeoutMs);
@@ -59,12 +79,13 @@ public class ClamAvFileScanService implements FileScanService {
             OutputStream out = socket.getOutputStream();
             out.write(INSTREAM_CMD);
 
-            int offset = 0;
-            while (offset < bytes.length) {
-                int len = Math.min(CHUNK_SIZE, bytes.length - offset);
-                out.write(ByteBuffer.allocate(4).putInt(len).array());
-                out.write(bytes, offset, len);
-                offset += len;
+            byte[] chunk = new byte[CHUNK_SIZE];
+            int read;
+            while ((read = payloadStream.read(chunk)) != -1) {
+                if (read > 0) {
+                    out.write(ByteBuffer.allocate(4).putInt(read).array());
+                    out.write(chunk, 0, read);
+                }
             }
             out.write(new byte[4]);
             out.flush();
@@ -72,9 +93,9 @@ public class ClamAvFileScanService implements FileScanService {
             InputStream in = socket.getInputStream();
             ByteArrayOutputStream replyBuf = new ByteArrayOutputStream();
             byte[] buf = new byte[256];
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                replyBuf.write(buf, 0, read);
+            int replyRead;
+            while ((replyRead = in.read(buf)) != -1) {
+                replyBuf.write(buf, 0, replyRead);
                 if (replyBuf.size() > 4096) {
                     break;
                 }

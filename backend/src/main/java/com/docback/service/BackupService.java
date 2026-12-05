@@ -24,8 +24,8 @@ import com.docback.repository.CategoryRepository;
 import com.docback.repository.DocumentRepository;
 import com.docback.repository.DocumentTagRepository;
 import com.docback.repository.FolderRepository;
-import com.docback.repository.ProfileRepository;
 import com.docback.repository.TagRepository;
+import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -63,14 +63,15 @@ public class BackupService {
     private final CategoryRepository categoryRepository;
     private final TagRepository tagRepository;
     private final DocumentTagRepository documentTagRepository;
-    private final ProfileRepository profileRepository;
     private final FileValidationService fileValidationService;
     private final FileScanService fileScanService;
     private final StorageService storageService;
+    private final StorageQuotaService storageQuotaService;
     private final BackupArchiveService archiveService;
     private final ActivityLogService activityLogService;
     private final DocBackProperties properties;
     private final TransactionTemplate transactionTemplate;
+    private final TransactionTemplate readTxTemplate;
 
     public BackupService(
             BackupRecordRepository backupRepository,
@@ -79,10 +80,10 @@ public class BackupService {
             CategoryRepository categoryRepository,
             TagRepository tagRepository,
             DocumentTagRepository documentTagRepository,
-            ProfileRepository profileRepository,
             FileValidationService fileValidationService,
             FileScanService fileScanService,
             StorageService storageService,
+            StorageQuotaService storageQuotaService,
             BackupArchiveService archiveService,
             ActivityLogService activityLogService,
             DocBackProperties properties,
@@ -93,14 +94,16 @@ public class BackupService {
         this.categoryRepository = categoryRepository;
         this.tagRepository = tagRepository;
         this.documentTagRepository = documentTagRepository;
-        this.profileRepository = profileRepository;
         this.fileValidationService = fileValidationService;
         this.fileScanService = fileScanService;
         this.storageService = storageService;
+        this.storageQuotaService = storageQuotaService;
         this.archiveService = archiveService;
         this.activityLogService = activityLogService;
         this.properties = properties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.readTxTemplate = new TransactionTemplate(transactionManager);
+        this.readTxTemplate.setReadOnly(true);
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -128,17 +131,6 @@ public class BackupService {
     }
 
     public BackupResponse createBackup(UUID userId, BackupCreateRequest request) {
-        List<Document> docs = documentRepository.findAllByUserIdOrderByUploadedAtDesc(userId);
-        List<Folder> folders = folderRepository.findAllByUserIdOrderByUpdatedAtDesc(userId);
-        List<Category> categories = categoryRepository.findAllByUserIdOrderBySystemDescNameAsc(userId);
-        List<Tag> tags = tagRepository.findAllByUserIdOrderByNameAsc(userId);
-
-        Map<UUID, List<UUID>> docTagIds = new HashMap<>();
-        for (DocumentTag dt : documentTagRepository.findAllByUserId(userId)) {
-            docTagIds.computeIfAbsent(dt.getId().getDocumentId(), k -> new ArrayList<>())
-                    .add(dt.getId().getTagId());
-        }
-
         String name = (request != null && request.name() != null && !request.name().isBlank())
                 ? request.name().trim()
                 : "DocBack Snapshot — " + DateTimeFormatter.ISO_LOCAL_DATE.format(OffsetDateTime.now(ZoneOffset.UTC));
@@ -147,36 +139,49 @@ public class BackupService {
         String backupsBucket = properties.getSupabase().getBackupsBucket();
         String storagePath = userId + "/" + backupId + "/backup.zip";
 
-        BackupRecord record = new BackupRecord();
-        record.setId(backupId);
-        record.setUserId(userId);
-        record.setName(name);
-        record.setStatus("processing");
-        record.setFormat("zip");
-        record.setDocumentCount(docs.size());
-        record.setFolderCount(folders.size());
-        record.setTotalSizeBytes(docs.stream().mapToLong(Document::getFileSizeBytes).sum());
-        record.setStorageBucket(backupsBucket);
-        record = backupRepository.save(record);
+        // Snapshot workspace metadata and create the processing record in one short transaction
+        BackupSnapshot snapshot = transactionTemplate.execute(status -> {
+            List<Document> docs = documentRepository.findAllByUserIdOrderByUploadedAtDesc(userId);
+            List<Folder> folders = folderRepository.findAllByUserIdOrderByUpdatedAtDesc(userId);
+            List<Category> categories = categoryRepository.findAllByUserIdOrderBySystemDescNameAsc(userId);
+            List<Tag> tags = tagRepository.findAllByUserIdOrderByNameAsc(userId);
 
+            Map<UUID, List<UUID>> docTagIds = new HashMap<>();
+            for (DocumentTag dt : documentTagRepository.findAllByUserId(userId)) {
+                docTagIds.computeIfAbsent(dt.getId().getDocumentId(), k -> new ArrayList<>())
+                        .add(dt.getId().getTagId());
+            }
+
+            BackupRecord record = new BackupRecord();
+            record.setId(backupId);
+            record.setUserId(userId);
+            record.setName(name);
+            record.setStatus("processing");
+            record.setFormat("zip");
+            record.setDocumentCount(docs.size());
+            record.setFolderCount(folders.size());
+            record.setTotalSizeBytes(docs.stream().mapToLong(Document::getFileSizeBytes).sum());
+            record.setStorageBucket(backupsBucket);
+            BackupRecord saved = backupRepository.save(record);
+            return new BackupSnapshot(saved, docs, folders, categories, tags, docTagIds);
+        });
+
+        BackupRecord record = snapshot.record();
+        long maxDocBytes = properties.getUpload().getMaxFileSizeBytes();
         Path tempZipFile = null;
+        boolean uploadedToStorage = false;
         try {
             tempZipFile = Files.createTempFile("docback-backup-", ".zip");
             archiveService.createArchiveToFile(
                     tempZipFile,
                     userId,
                     name,
-                    folders,
-                    categories,
-                    tags,
-                    docs,
-                    docTagIds,
-                    (doc, out) -> {
-                        byte[] fileBytes = storageService.downloadObject(doc.getStorageBucket(), doc.getStoragePath());
-                        if (fileBytes != null) {
-                            out.write(fileBytes);
-                        }
-                    });
+                    snapshot.folders(),
+                    snapshot.categories(),
+                    snapshot.tags(),
+                    snapshot.docs(),
+                    snapshot.docTagIds(),
+                    (doc, out) -> streamStoredObjectToZip(doc.getStorageBucket(), doc.getStoragePath(), maxDocBytes, out));
 
             long archiveBytes = Files.size(tempZipFile);
             long maxArchiveBytes = properties.getUpload().getMaxBackupArchiveBytes();
@@ -186,63 +191,134 @@ public class BackupService {
                                 + Math.max(1L, maxArchiveBytes / (1024L * 1024L)) + " MB.");
             }
             uploadFromTempFile(backupsBucket, storagePath, "application/zip", tempZipFile);
+            uploadedToStorage = true;
 
-            record.setStoragePath(storagePath);
-            record.setStatus("completed");
-            record.setCompletedAt(OffsetDateTime.now(ZoneOffset.UTC));
-            record.setTotalSizeBytes(archiveBytes);
-            BackupRecord completed = backupRepository.save(record);
-
-            activityLogService.record(
-                    userId,
-                    "backup",
-                    completed.getId(),
-                    "backup.created",
-                    Map.of("name", completed.getName(), "documentCount", completed.getDocumentCount()));
-            return toDto(completed);
+            try {
+                BackupRecord completed = transactionTemplate.execute(status -> {
+                    BackupRecord rec = backupRepository.findByIdAndUserId(backupId, userId).orElse(record);
+                    rec.setStoragePath(storagePath);
+                    rec.setStatus("completed");
+                    rec.setCompletedAt(OffsetDateTime.now(ZoneOffset.UTC));
+                    rec.setTotalSizeBytes(archiveBytes);
+                    BackupRecord saved = backupRepository.save(rec);
+                    activityLogService.record(
+                            userId,
+                            "backup",
+                            saved.getId(),
+                            "backup.created",
+                            Map.of("name", saved.getName(), "documentCount", saved.getDocumentCount()));
+                    return saved;
+                });
+                return toDto(completed);
+            } catch (RuntimeException dbEx) {
+                log.warn("Backup metadata persistence failed after Storage upload for user {}: {}",
+                        userId, dbEx.getMessage());
+                boolean orphanDeleted = deleteOrphanBackupObjectQuietly(userId, backupsBucket, storagePath);
+                tryMarkBackupFailed(
+                        userId,
+                        backupId,
+                        record,
+                        "Backup metadata persistence failed: " + dbEx.getMessage(),
+                        orphanDeleted ? null : storagePath);
+                throw dbEx;
+            }
         } catch (BadRequestException ex) {
             log.warn("Backup generation rejected for user {}: {}", userId, ex.getMessage());
-            record.setStatus("failed");
-            record.setErrorMessage(ex.getMessage());
-            backupRepository.save(record);
+            tryMarkBackupFailed(userId, backupId, record, ex.getMessage(), null);
             throw ex;
         } catch (IOException | RuntimeException ex) {
+            if (uploadedToStorage && ex instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
             log.warn("Backup generation failed for user {}: {}", userId, ex.getMessage());
-            record.setStatus("failed");
-            record.setErrorMessage("Backup archive could not be completed: " + ex.getMessage());
-            BackupRecord failed = backupRepository.save(record);
-            throw new StorageException(failed.getErrorMessage(), ex);
+            String errorMsg = "Backup archive could not be completed: " + ex.getMessage();
+            tryMarkBackupFailed(userId, backupId, record, errorMsg, null);
+            throw new StorageException(errorMsg, ex);
         } finally {
             archiveService.deleteTempFileQuietly(tempZipFile);
         }
     }
 
-    @Transactional
     public SignedDownloadResponse createDownloadLink(UUID userId, UUID backupId) {
-        BackupRecord record = loadAvailableBackup(userId, backupId);
+        BackupTarget target = readTxTemplate.execute(status -> {
+            BackupRecord record = loadAvailableBackup(userId, backupId);
+            return new BackupTarget(
+                    record.getId(),
+                    record.getName(),
+                    record.getStatus(),
+                    record.getStorageBucket(),
+                    record.getStoragePath(),
+                    buildDownloadFileName(record));
+        });
+
         int expiresIn = properties.getSupabase().getSignedUrlExpirySeconds();
         StorageService.SignedUrlResult result = storageService.createSignedDownloadUrl(
-                record.getStorageBucket(),
-                record.getStoragePath(),
+                target.storageBucket(),
+                target.storagePath(),
                 expiresIn);
 
-        activityLogService.record(
+        transactionTemplate.executeWithoutResult(status -> activityLogService.record(
                 userId,
                 "backup",
-                record.getId(),
+                target.id(),
                 "backup.download_requested",
-                Map.of("name", record.getName()));
+                Map.of("name", target.name())));
 
         return new SignedDownloadResponse(
                 result.signedUrl(),
                 expiresIn,
                 result.expiresAt(),
-                buildDownloadFileName(record));
+                target.downloadFileName());
     }
 
-    @Transactional
+    public void deleteBackup(UUID userId, UUID backupId) {
+        BackupTarget target = readTxTemplate.execute(status -> {
+            BackupRecord record = backupRepository.findByIdAndUserId(backupId, userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Backup not found."));
+            if ("processing".equalsIgnoreCase(record.getStatus())) {
+                throw new ConflictException("Cannot delete a backup archive while it is still being generated.");
+            }
+            return new BackupTarget(
+                    record.getId(),
+                    record.getName(),
+                    record.getStatus(),
+                    record.getStorageBucket(),
+                    record.getStoragePath(),
+                    buildDownloadFileName(record));
+        });
+
+        String expectedPrefix = userId + "/";
+        if (target.storagePath() != null
+                && !target.storagePath().isBlank()
+                && target.storagePath().startsWith(expectedPrefix)
+                && !target.storagePath().contains("..")) {
+            storageService.deleteObject(target.storageBucket(), target.storagePath());
+        }
+
+        transactionTemplate.executeWithoutResult(status ->
+                backupRepository.findByIdAndUserId(backupId, userId).ifPresent(rec -> {
+                    backupRepository.delete(rec);
+                    activityLogService.record(
+                            userId,
+                            "backup",
+                            backupId,
+                            "backup.deleted",
+                            Map.of("name", target.name()));
+                }));
+    }
+
     public BackupRestoreValidationResponse validateBackupRestore(UUID userId, UUID backupId) {
-        BackupRecord record = loadAvailableBackup(userId, backupId);
+        BackupTarget target = readTxTemplate.execute(status -> {
+            BackupRecord record = loadAvailableBackup(userId, backupId);
+            return new BackupTarget(
+                    record.getId(),
+                    record.getName(),
+                    record.getStatus(),
+                    record.getStorageBucket(),
+                    record.getStoragePath(),
+                    buildDownloadFileName(record));
+        });
+
         long maxBackupBytes = properties.getUpload().getMaxBackupArchiveBytes();
         Path tempZip = null;
         Path extractDir = null;
@@ -251,8 +327,8 @@ public class BackupService {
             tempZip = Files.createTempFile("docback-validate-", ".zip");
             extractDir = Files.createTempDirectory("docback-validate-dir-");
             downloadToTempFile(
-                    record.getStorageBucket(),
-                    record.getStoragePath(),
+                    target.storageBucket(),
+                    target.storagePath(),
                     tempZip,
                     maxBackupBytes);
 
@@ -266,27 +342,30 @@ public class BackupService {
 
             for (BackupArchiveService.ArchivedDocument doc : archive.documents()) {
                 Path extractedFile = archive.extractedFiles().get(doc.archiveEntryPath());
-                byte[] payload = Files.readAllBytes(extractedFile);
-                FileValidationService.ValidatedUpload validated =
-                        fileValidationService.validateBytes(doc.fileName(), doc.mimeType(), payload);
-                fileScanService.scan(validated.fileName(), validated.mimeType(), validated.bytes());
+                FileValidationService.ValidatedFileMeta validated =
+                        fileValidationService.validateFile(doc.fileName(), doc.mimeType(), extractedFile);
+                if (!validated.checksumSha256().equalsIgnoreCase(doc.checksumSha256())) {
+                    throw new BadRequestException(
+                            "Backup archive integrity check failed for document: " + doc.title());
+                }
+                fileScanService.scanFile(validated.fileName(), validated.mimeType(), extractedFile);
             }
 
             List<String> fileEntries = archive.documents().stream()
                     .map(BackupArchiveService.ArchivedDocument::archiveEntryPath)
                     .toList();
 
-            activityLogService.record(
+            transactionTemplate.executeWithoutResult(status -> activityLogService.record(
                     userId,
                     "backup",
-                    record.getId(),
+                    target.id(),
                     "backup.restore_validated",
                     Map.of(
-                            "name", record.getName(),
-                            "fileCount", fileEntries.size()));
+                            "name", target.name(),
+                            "fileCount", fileEntries.size())));
 
             return new BackupRestoreValidationResponse(
-                    record.getId(),
+                    target.id(),
                     archive.manifestVersion(),
                     fileEntries.size(),
                     fileEntries,
@@ -301,13 +380,22 @@ public class BackupService {
 
     /**
      * Restores categories, folders, tags, documents, tag links, and file payloads from a stored backup.
-     * Validates archive bounds, magic bytes, and ownership cleanly via streaming temp files before writes.
+     * Validates archive bounds, checksums, magic bytes, and ownership cleanly via streaming temp files before writes.
      */
     public BackupRestoreResponse restoreBackup(
             UUID userId,
             UUID backupId,
             BackupRestoreRequest request) {
-        BackupRecord record = loadAvailableBackup(userId, backupId);
+        BackupTarget target = readTxTemplate.execute(status -> {
+            BackupRecord record = loadAvailableBackup(userId, backupId);
+            return new BackupTarget(
+                    record.getId(),
+                    record.getName(),
+                    record.getStatus(),
+                    record.getStorageBucket(),
+                    record.getStoragePath(),
+                    buildDownloadFileName(record));
+        });
         RestoreConflictMode conflictMode = (request != null && request.onConflict() != null)
                 ? request.onConflict()
                 : RestoreConflictMode.SKIP;
@@ -317,11 +405,11 @@ public class BackupService {
         try {
             tempZip = Files.createTempFile("docback-restore-src-", ".zip");
             downloadToTempFile(
-                    record.getStorageBucket(),
-                    record.getStoragePath(),
+                    target.storageBucket(),
+                    target.storagePath(),
                     tempZip,
                     maxBackupBytes);
-            return executeRestoreFromZipFile(userId, tempZip, record, conflictMode);
+            return executeRestoreFromZipFile(userId, tempZip, target.id(), conflictMode);
         } catch (IOException ex) {
             throw new BadRequestException("Unable to stage stored backup archive for restoration.");
         } finally {
@@ -367,13 +455,14 @@ public class BackupService {
     private BackupRestoreResponse executeRestoreFromZipFile(
             UUID userId,
             Path zipFilePath,
-            BackupRecord sourceRecord,
+            UUID sourceBackupId,
             RestoreConflictMode conflictMode) {
 
         long maxBackupBytes = properties.getUpload().getMaxBackupArchiveBytes();
         long maxUncompressedBytes = properties.getUpload().getMaxBackupUncompressedBytes();
         Path extractDir = null;
         BackupArchiveService.StreamedBackupArchive archive;
+        StorageQuotaService.ReservationHandle quotaReservation = StorageQuotaService.ReservationHandle.noop();
 
         try {
             extractDir = Files.createTempDirectory("docback-restore-dir-");
@@ -384,14 +473,17 @@ public class BackupService {
                     maxBackupBytes,
                     maxUncompressedBytes);
 
-            // 1. Validate & scan every extracted payload one file at a time before any writes
+            // 1. Validate checksum, magic bytes & structural scan every extracted payload without full-file heap buffers
             Map<UUID, ValidatedRestoreFile> validatedFiles = new HashMap<>();
             for (BackupArchiveService.ArchivedDocument archivedDoc : archive.documents()) {
                 Path extractedPath = archive.extractedFiles().get(archivedDoc.archiveEntryPath());
-                byte[] payload = Files.readAllBytes(extractedPath);
-                FileValidationService.ValidatedUpload validated =
-                        fileValidationService.validateBytes(archivedDoc.fileName(), archivedDoc.mimeType(), payload);
-                fileScanService.scan(validated.fileName(), validated.mimeType(), validated.bytes());
+                FileValidationService.ValidatedFileMeta validated =
+                        fileValidationService.validateFile(archivedDoc.fileName(), archivedDoc.mimeType(), extractedPath);
+                if (!validated.checksumSha256().equalsIgnoreCase(archivedDoc.checksumSha256())) {
+                    throw new BadRequestException(
+                            "Backup archive integrity check failed for document: " + archivedDoc.title());
+                }
+                fileScanService.scanFile(validated.fileName(), validated.mimeType(), extractedPath);
                 validatedFiles.put(
                         archivedDoc.id(),
                         new ValidatedRestoreFile(
@@ -403,21 +495,19 @@ public class BackupService {
                                 extractedPath));
             }
 
-            // 2. Plan non-destructive category, folder, tag, and document restoration
-            RestorePlan plan = buildRestorePlan(userId, archive, validatedFiles, conflictMode);
+            // 2. Plan non-destructive category, folder, tag, and document restoration in a short read-only transaction
+            RestorePlan plan = readTxTemplate.execute(
+                    status -> buildRestorePlan(userId, archive, validatedFiles, conflictMode));
 
-            // 3. Enforce user's storage quota before uploading any payloads
+            // 3. Reserve storage quota atomically (locks Profile briefly) BEFORE any Storage uploads
             if (plan.bytesRestored() > 0) {
-                long currentUsed = documentRepository.sumFileSizeBytesByUserId(userId);
-                profileRepository.findById(userId).ifPresent(profile -> {
-                    if (currentUsed + plan.bytesRestored() > profile.getStorageQuotaBytes()) {
-                        throw new BadRequestException(
-                                "Restoring these documents exceeds your available storage quota.");
-                    }
-                });
+                quotaReservation = storageQuotaService.reserve(
+                        userId,
+                        plan.bytesRestored(),
+                        "Restoring these documents exceeds your available storage quota.");
             }
 
-            // 4. Stream each non-duplicate document file to private storage, tracking paths for rollback
+            // 4. Stream each non-duplicate document file to private storage outside any DB transaction
             String documentsBucket = properties.getSupabase().getDocumentsBucket();
             List<String> uploadedStoragePaths = new ArrayList<>();
 
@@ -432,49 +522,54 @@ public class BackupService {
                     uploadedStoragePaths.add(doc.getStoragePath());
                 }
 
-                // 5. Commit all database changes atomically inside a single transaction
+                // 5. Commit all database changes atomically with locked quota re-verification
                 OffsetDateTime restoredAt = OffsetDateTime.now(ZoneOffset.UTC);
-                transactionTemplate.executeWithoutResult(status -> {
-                    if (!plan.categoriesToCreate().isEmpty()) {
-                        categoryRepository.saveAll(plan.categoriesToCreate());
-                    }
-                    if (!plan.foldersToCreate().isEmpty()) {
-                        folderRepository.saveAll(plan.foldersToCreate());
-                    }
-                    if (!plan.tagsToCreate().isEmpty()) {
-                        tagRepository.saveAll(plan.tagsToCreate());
-                    }
-                    if (!plan.documentsToCreate().isEmpty()) {
-                        documentRepository.saveAll(
-                                plan.documentsToCreate().stream().map(PlannedDocumentUpload::entity).toList());
-                    }
-                    if (!plan.documentTagsToCreate().isEmpty()) {
-                        documentTagRepository.saveAll(plan.documentTagsToCreate());
-                    }
-                    if (sourceRecord != null) {
-                        BackupRecord managed = backupRepository.findByIdAndUserId(sourceRecord.getId(), userId)
-                                .orElseThrow(() -> new ResourceNotFoundException("Backup not found."));
-                        managed.setStatus("restored");
-                        backupRepository.save(managed);
-                    }
-                    Map<String, Object> auditMeta = new LinkedHashMap<>();
-                    auditMeta.put("backupName", archive.backupName());
-                    auditMeta.put("documentsRestored", plan.documentsToCreate().size());
-                    auditMeta.put("documentsSkipped", plan.skippedDocumentTitles().size());
-                    auditMeta.put("foldersRestored", plan.foldersToCreate().size());
-                    auditMeta.put("categoriesRestored", plan.categoriesToCreate().size());
-                    auditMeta.put("tagsRestored", plan.tagsToCreate().size());
-                    auditMeta.put("conflictMode", conflictMode.name());
-                    activityLogService.record(
-                            userId,
-                            "backup",
-                            sourceRecord != null ? sourceRecord.getId() : null,
-                            "backup.restored",
-                            auditMeta);
-                });
+                storageQuotaService.commitWithQuotaVerification(
+                        userId,
+                        quotaReservation,
+                        "Restoring these documents exceeds your available storage quota.",
+                        () -> {
+                            if (!plan.categoriesToCreate().isEmpty()) {
+                                categoryRepository.saveAll(plan.categoriesToCreate());
+                            }
+                            if (!plan.foldersToCreate().isEmpty()) {
+                                folderRepository.saveAll(plan.foldersToCreate());
+                            }
+                            if (!plan.tagsToCreate().isEmpty()) {
+                                tagRepository.saveAll(plan.tagsToCreate());
+                            }
+                            if (!plan.documentsToCreate().isEmpty()) {
+                                documentRepository.saveAll(
+                                        plan.documentsToCreate().stream().map(PlannedDocumentUpload::entity).toList());
+                            }
+                            if (!plan.documentTagsToCreate().isEmpty()) {
+                                documentTagRepository.saveAll(plan.documentTagsToCreate());
+                            }
+                            if (sourceBackupId != null) {
+                                BackupRecord managed = backupRepository.findByIdAndUserId(sourceBackupId, userId)
+                                        .orElseThrow(() -> new ResourceNotFoundException("Backup not found."));
+                                managed.setStatus("restored");
+                                backupRepository.save(managed);
+                            }
+                            Map<String, Object> auditMeta = new LinkedHashMap<>();
+                            auditMeta.put("backupName", archive.backupName());
+                            auditMeta.put("documentsRestored", plan.documentsToCreate().size());
+                            auditMeta.put("documentsSkipped", plan.skippedDocumentTitles().size());
+                            auditMeta.put("foldersRestored", plan.foldersToCreate().size());
+                            auditMeta.put("categoriesRestored", plan.categoriesToCreate().size());
+                            auditMeta.put("tagsRestored", plan.tagsToCreate().size());
+                            auditMeta.put("conflictMode", conflictMode.name());
+                            activityLogService.record(
+                                    userId,
+                                    "backup",
+                                    sourceBackupId,
+                                    "backup.restored",
+                                    auditMeta);
+                            return null;
+                        });
 
                 return new BackupRestoreResponse(
-                        sourceRecord != null ? sourceRecord.getId() : null,
+                        sourceBackupId,
                         archive.backupName(),
                         archive.manifestVersion(),
                         conflictMode.name(),
@@ -499,7 +594,82 @@ public class BackupService {
         } catch (IOException ex) {
             throw new BadRequestException("Backup archive could not be parsed: " + ex.getMessage());
         } finally {
+            quotaReservation.release();
             archiveService.deleteTempDirQuietly(extractDir);
+        }
+    }
+
+    private boolean deleteOrphanBackupObjectQuietly(UUID userId, String bucket, String storagePath) {
+        String expectedPrefix = userId + "/";
+        if (bucket == null || bucket.isBlank()
+                || storagePath == null || storagePath.isBlank()
+                || !storagePath.startsWith(expectedPrefix)
+                || storagePath.contains("..")) {
+            return true;
+        }
+        try {
+            storageService.deleteObject(bucket, storagePath);
+            return true;
+        } catch (RuntimeException cleanupEx) {
+            log.warn("Failed to clean up orphan backup object {} after DB failure for user {}: {}",
+                    storagePath, userId, cleanupEx.getMessage());
+            return false;
+        }
+    }
+
+    private void tryMarkBackupFailed(
+            UUID userId,
+            UUID backupId,
+            BackupRecord fallback,
+            String message,
+            String retainedStoragePath) {
+        try {
+            markBackupFailed(userId, backupId, fallback, message, retainedStoragePath);
+        } catch (RuntimeException markEx) {
+            log.warn("Unable to update backup {} status to failed for user {}: {}",
+                    backupId, userId, markEx.getMessage());
+        }
+    }
+
+    private void markBackupFailed(
+            UUID userId,
+            UUID backupId,
+            BackupRecord fallback,
+            String message,
+            String retainedStoragePath) {
+        transactionTemplate.executeWithoutResult(status -> {
+            BackupRecord rec = backupRepository.findByIdAndUserId(backupId, userId).orElse(fallback);
+            rec.setStatus("failed");
+            rec.setErrorMessage(message);
+            rec.setStoragePath(retainedStoragePath);
+            backupRepository.save(rec);
+        });
+    }
+
+    private void streamStoredObjectToZip(
+            String bucket,
+            String objectPath,
+            long maxDocBytes,
+            java.io.OutputStream targetOut) throws IOException {
+        if (storageService instanceof StreamingStorageService streaming) {
+            Path tempDoc = Files.createTempFile("docback-bkdoc-", ".tmp");
+            try {
+                streaming.downloadObjectToFile(bucket, objectPath, tempDoc, maxDocBytes);
+                try (InputStream in = new BufferedInputStream(Files.newInputStream(tempDoc))) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        targetOut.write(buffer, 0, read);
+                    }
+                }
+            } finally {
+                archiveService.deleteTempFileQuietly(tempDoc);
+            }
+            return;
+        }
+        byte[] fileBytes = storageService.downloadObject(bucket, objectPath);
+        if (fileBytes != null) {
+            targetOut.write(fileBytes);
         }
     }
 
@@ -910,6 +1080,24 @@ public class BackupService {
     }
 
     private record PlannedDocumentUpload(Document entity, Path sourceFile) {
+    }
+
+    private record BackupSnapshot(
+            BackupRecord record,
+            List<Document> docs,
+            List<Folder> folders,
+            List<Category> categories,
+            List<Tag> tags,
+            Map<UUID, List<UUID>> docTagIds) {
+    }
+
+    private record BackupTarget(
+            UUID id,
+            String name,
+            String status,
+            String storageBucket,
+            String storagePath,
+            String downloadFileName) {
     }
 
     private record RestorePlan(

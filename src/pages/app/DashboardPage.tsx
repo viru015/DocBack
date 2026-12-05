@@ -148,7 +148,7 @@ export function DashboardPage() {
         <StatCard
           label="Total Documents"
           value={documents.length}
-          helper="Across 6 student categories"
+          helper={`Across ${categories.length || 6} categories`}
           icon={Files}
           tone="primary"
           onClick={() => navigate('/documents')}

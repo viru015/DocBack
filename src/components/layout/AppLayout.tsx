@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Navigate, Outlet, useNavigate } from 'react-router-dom'
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
+import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { Button } from '@/components/ui/button'
 import { useAppState } from '@/hooks/useAppState'
 import { storageService } from '@/services/storageService'
@@ -11,6 +12,7 @@ import { AppSidebar } from './AppSidebar'
 
 export function AppLayout() {
   const navigate = useNavigate()
+  const location = useLocation()
   const {
     dataMode,
     isAuthenticated,
@@ -115,7 +117,13 @@ export function AppLayout() {
 
         <main id="main-content" className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto w-full max-w-7xl">
-            <Outlet />
+            <ErrorBoundary
+              key={location.pathname}
+              onReset={() => void refreshWorkspaceData()}
+              homeHref="/dashboard"
+            >
+              <Outlet />
+            </ErrorBoundary>
           </div>
         </main>
       </div>

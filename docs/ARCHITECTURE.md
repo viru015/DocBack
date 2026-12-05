@@ -40,12 +40,12 @@ DocBack/
 │   ├── pom.xml                 # Maven build & dependencies
 │   ├── mvnw / mvnw.cmd         # Maven Wrapper (Maven 3.9.9)
 │   └── src/main/java/com/docback/
-│       ├── config/             # SecurityConfig, DocBackProperties
-│       ├── security/           # SupabaseJwtConfig (JWKS ES256/RS256), CurrentUserService, handlers
+│       ├── config/             # SecurityConfig, RequestCorrelationFilter, DocBackProperties
+│       ├── security/           # SupabaseJwtConfig, RecentAuthenticationValidator, CurrentUserService, SecurityRateLimitFilter
 │       ├── entity/             # 9 JPA entities matching Supabase migrations
-│       ├── repository/         # User-scoped Spring Data JPA repositories
+│       ├── repository/         # User-scoped Spring Data JPA repositories (incl. grouped N+1 count projections)
 │       ├── dto/                # Bean-validated request & response DTOs
-│       ├── service/            # Business logic, FileValidationService, StorageService, BackupArchiveService
+│       ├── service/            # DocumentService, BackupService, StorageQuotaService, AccountDeletionService, FileValidationService, StreamingStorageService, BackupArchiveService
 │       ├── controller/         # REST endpoints under /api/*
 │       └── exception/          # Centralized GlobalExceptionHandler & typed exceptions
 ├── supabase/
@@ -54,19 +54,35 @@ DocBack/
 └── docs/                       # Technical documentation & overnight report
 ```
 
-## 3. Authentication & Data Flow
+## 3. Authentication & Data Flows
 
-1. **Authentication:** The client signs in with Supabase Auth (`POST /auth/v1/token?grant_type=password`), receiving an `ES256` signed JWT containing `sub` (user UUID), `iss`, `aud: "authenticated"`, and `exp`.
-2. **Backend Authorization:** The frontend sends `Authorization: Bearer <token>` to Spring Boot. `SupabaseJwtConfig` fetches public keys from Supabase's JWKS endpoint and validates signature, expiration, issuer, audience, and UUID `sub`. `CurrentUserService` extracts `userId` exclusively from the validated JWT.
-3. **Upload Flow:** Frontend posts `multipart/form-data` to `POST /api/documents`. Spring Boot validates file size (`<= 10 MB`), extension, MIME type, and file magic bytes (`%PDF-`, JPEG `FF D8 FF`, PNG `89 50 4E 47`), constructs `<userId>/<documentId>/<safeFilename>`, uploads to the private `documents` bucket, and persists metadata in PostgreSQL. If DB persistence fails, the uploaded object is rolled back.
-4. **Download Flow:** Frontend calls `POST /api/documents/{id}/download`. Spring Boot verifies ownership (`findByIdAndUserId`), requests a short-lived signed URL (`120s`) from private Supabase Storage, logs an audit entry, and returns the URL to the client.
+1. **Authentication & Session Lifecycle:** The client signs in via Supabase password or Google OAuth PKCE (`supabaseAuthClient.ts`), keeping session tokens in `sessionStorage` while `authRequestRunner.ts` enforces generation-checked single-flight token refresh and `crossTabAuthSync.ts` broadcasts non-token `auth:signed-out` events (`userId` + `authOrigin`) across tabs via `BroadcastChannel`.
+2. **Backend Authorization & Correlation:** Every API request carries `X-Request-Id` (`RequestCorrelationFilter` MDC tracing) and `Authorization: Bearer <token>`. `SupabaseJwtConfig` validates `ES256`/`RS256` JWKS signature, `exp`/`nbf`, `iss`, `aud: "authenticated"`, and UUID `sub`. For `DELETE /api/profile`, `RecentAuthenticationValidator` additionally requires a password or OAuth `amr` timestamp within `5 minutes`.
+3. **Upload & Quota Flow:** Frontend posts `multipart/form-data` to `POST /api/documents`. Spring Boot validates & scans to a temp file (`FileValidationService`, `FileScanService`), reserves quota via `StorageQuotaService` (`PESSIMISTIC_WRITE` + in-flight ledger without holding a DB connection across Storage HTTP), streams `<userId>/<documentId>/<safeFilename>` to the private `documents` bucket, and commits metadata in a short PostgreSQL transaction (rolling back Storage on DB failure).
+4. **Backup, Verification & Account Deletion Flows:** `BackupService` streams ZIP creation/extraction on disk (`StreamingStorageService`, `BackupArchiveService`) and verifies per-document SHA-256 checksums on restore validation & execution (cleaning up uploaded backup objects if final metadata persistence fails). `DELETE /api/backups/{id}` purges Storage objects and DB records atomically, and `DELETE /api/profile` cleans UUID-prefixed objects across `documents` and `backups` buckets first, deletes the Supabase Auth identity, and then runs FK-ordered PostgreSQL cleanup.
+
+```mermaid
+sequenceDiagram
+    participant UI as React SPA (Vercel)
+    participant Auth as Supabase Auth (GoTrue)
+    participant API as Spring Boot API (Render)
+    participant DB as PostgreSQL 17
+    participant Store as Private Storage
+
+    UI->>Auth: Password or Google OAuth PKCE login
+    Auth-->>UI: ES256 Access JWT (amr claim) + Refresh Token
+    UI->>API: POST /api/documents (Bearer JWT + X-Request-Id)
+    API->>DB: Reserve quota (short PESSIMISTIC_WRITE TX)
+    API->>Store: Stream validated/scanned file outside DB TX
+    API->>DB: Commit Document metadata & ActivityLog
+    API-->>UI: 201 Created + X-Request-Id
+```
 
 ## 4. Feature Implementation Status
 
 | Component | Status |
 | --- | --- |
-| React + Vite UI (16 pages, Dark/Light themes, lazy routes) | **Implemented and tested** (`VITE_DATA_MODE=mock` default; `VITE_DATA_MODE=api` browser-verified) |
-| Frontend API Layer & Dual-Mode Context (`AppStateContext`, `docbackApi`, `supabaseAuthClient`) | **Implemented & verified** (type-checked, linted, built, and browser QA verified against live local API + Supabase) |
-| Local Supabase PostgreSQL Schema & Private Storage Buckets | **Implemented and tested** locally |
-| Spring Boot REST API + JWKS + Tags + Custom Category Delete + Streaming Backup/Restore + Rate Limit + Scan | **Implemented and tested** (`mvnw.cmd clean verify` 34/34 passing + constrained `512 MB` Docker & live Postgres 17 / Storage E2E passing) |
-| Hosted Supabase Deployment (`xwudgdxctxfvudxilwrg`) | **Applied & Verified** (`4` migrations pushed, Security Advisor `0` issues, signup + `100 MB` quota verified) |
+| React + Vite UI (16 pages, Dark/Light themes, ErrorBoundary, lazy routes) | **Implemented and verified** (`npm.cmd run lint`, `npm.cmd run build`, Node tests) |
+| Frontend API Layer & Dual-Mode Context (`AppStateContext`, `authRequestRunner`, `docbackApi`, `supabaseAuthClient`) | **Implemented & verified** (single-flight refresh, cross-tab logout sync, timeouts, `X-Request-Id`) |
+| Local & Hosted PostgreSQL Schema + Private Storage Buckets (`xwudgdxctxfvudxilwrg`) | **Applied & Verified** (`4` migrations, 9 tables with RLS, Security Advisor `0` issues) |
+| Spring Boot REST API (JWKS, Quota Ledger, Tags, Category Delete, SHA-256 Backup/Restore/Delete, Reauthenticated Account Deletion) | **Implemented & verified** (`mvnw.cmd test` JUnit + MockMvc suite) |

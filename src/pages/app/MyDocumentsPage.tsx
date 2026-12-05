@@ -467,7 +467,7 @@ export function MyDocumentsPage() {
         />
       )}
 
-      {/* Utility bar for verifying Error/Loading states cleanly in Phase 1 */}
+      {/* Utility bar for verifying error and loading states cleanly */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1">
         <span>
           Showing {filteredDocuments.length} of {documents.length} documents
@@ -476,7 +476,7 @@ export function MyDocumentsPage() {
           type="button"
           onClick={() =>
             setSimulatedError(
-              'Simulated network interruption while fetching documents (Phase 1 state demo).',
+              'Simulated network interruption while fetching documents (preview check).',
             )
           }
           className="hover:text-foreground underline underline-offset-2 cursor-pointer"

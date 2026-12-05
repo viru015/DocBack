@@ -8,14 +8,18 @@ import com.docback.entity.Document;
 import com.docback.entity.Folder;
 import com.docback.exception.BadRequestException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -196,6 +200,7 @@ class BackupArchiveServiceTest {
         UUID docId = UUID.randomUUID();
         byte[] pdfBytes = "%PDF-1.7\nLegacy v1.0 Payload".getBytes(StandardCharsets.US_ASCII);
         String entryPath = "files/" + docId + "_legacy.pdf";
+        String checksumSha256 = sha256Hex(pdfBytes);
 
         String legacyV1Manifest = """
                 {
@@ -214,12 +219,13 @@ class BackupArchiveServiceTest {
                       "fileType": "PDF",
                       "mimeType": "application/pdf",
                       "fileSizeBytes": %d,
+                      "checksumSha256": "%s",
                       "categoryId": "%s",
                       "archiveEntryPath": "%s"
                     }
                   ]
                 }
-                """.formatted(userId, catId, docId, pdfBytes.length, catId, entryPath);
+                """.formatted(userId, catId, docId, pdfBytes.length, checksumSha256, catId, entryPath);
 
         ByteArrayOutputStream legacyZip = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(legacyZip)) {
@@ -292,5 +298,122 @@ class BackupArchiveServiceTest {
             service.deleteTempFileQuietly(zipFile);
             service.deleteTempDirQuietly(extractDir);
         }
+    }
+
+    @Test
+    void rejectsModifiedDocumentPayloadCorruptedChecksumAndMissingChecksum() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UUID docId = UUID.randomUUID();
+        UUID catId = UUID.randomUUID();
+        byte[] originalPdf = "%PDF-1.7\nGenuine Document".getBytes(StandardCharsets.US_ASCII);
+        String entryPath = "files/" + docId + "_genuine.pdf";
+
+        Document doc = new Document();
+        doc.setId(docId);
+        doc.setUserId(userId);
+        doc.setCategoryId(catId);
+        doc.setTitle("Genuine Doc");
+        doc.setFileName("genuine.pdf");
+        doc.setFileType("PDF");
+        doc.setMimeType("application/pdf");
+        doc.setFileSizeBytes(originalPdf.length);
+        doc.setUploadedAt(OffsetDateTime.now(ZoneOffset.UTC));
+
+        byte[] genuineZip = service.createArchive(
+                userId, "Checksum Archive", List.of(), List.of(), List.of(doc), Map.of(docId, originalPdf));
+
+        // 1. Replace document entry bytes in ZIP while leaving original manifest checksum intact -> must fail
+        byte[] modifiedZip = rewriteZipEntry(
+                genuineZip,
+                entryPath,
+                "%PDF-1.7\nTampered Document".getBytes(StandardCharsets.US_ASCII));
+        assertThatThrownBy(() -> service.parseAndValidateArchive(modifiedZip, userId))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("checksum mismatch");
+
+        // 2. Replace manifest checksum with corrupted hex -> must fail
+        String badChecksumJson = buildManifestJson(userId, catId, docId, entryPath, originalPdf.length, "0".repeat(64));
+        byte[] badChecksumZip = rewriteZipEntry(genuineZip, "manifest.json", badChecksumJson.getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.parseAndValidateArchive(badChecksumZip, userId))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("checksum mismatch");
+
+        // 3. Omit/strip checksumSha256 from manifest -> must fail rather than skipping verification
+        String missingChecksumJson = """
+                {
+                  "manifestVersion": "1.0",
+                  "userId": "%s",
+                  "backupName": "Stripped Checksum",
+                  "folders": [],
+                  "categories": [],
+                  "documents": [
+                    {
+                      "id": "%s",
+                      "title": "Genuine Doc",
+                      "fileName": "genuine.pdf",
+                      "fileType": "PDF",
+                      "mimeType": "application/pdf",
+                      "fileSizeBytes": %d,
+                      "categoryId": "%s",
+                      "archiveEntryPath": "%s"
+                    }
+                  ]
+                }
+                """.formatted(userId, docId, originalPdf.length, catId, entryPath);
+        byte[] missingChecksumZip = rewriteZipEntry(
+                genuineZip, "manifest.json", missingChecksumJson.getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.parseAndValidateArchive(missingChecksumZip, userId))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("missing a valid SHA-256 checksum");
+    }
+
+    private String buildManifestJson(
+            UUID userId,
+            UUID catId,
+            UUID docId,
+            String entryPath,
+            int fileSizeBytes,
+            String checksumSha256) {
+        return """
+                {
+                  "manifestVersion": "1.0",
+                  "userId": "%s",
+                  "backupName": "Checksum Test",
+                  "folders": [],
+                  "categories": [],
+                  "documents": [
+                    {
+                      "id": "%s",
+                      "title": "Genuine Doc",
+                      "fileName": "genuine.pdf",
+                      "fileType": "PDF",
+                      "mimeType": "application/pdf",
+                      "fileSizeBytes": %d,
+                      "checksumSha256": "%s",
+                      "categoryId": "%s",
+                      "archiveEntryPath": "%s"
+                    }
+                  ]
+                }
+                """.formatted(userId, docId, fileSizeBytes, checksumSha256, catId, entryPath);
+    }
+
+    private byte[] rewriteZipEntry(byte[] zipBytes, String targetEntry, byte[] replacementBytes) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes), StandardCharsets.UTF_8);
+             ZipOutputStream zos = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                byte[] bytes = targetEntry.equals(entry.getName()) ? replacementBytes : zis.readAllBytes();
+                zos.putNextEntry(new ZipEntry(entry.getName()));
+                zos.write(bytes);
+                zos.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private String sha256Hex(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 }

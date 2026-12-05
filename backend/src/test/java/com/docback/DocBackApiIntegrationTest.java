@@ -825,12 +825,15 @@ class DocBackApiIntegrationTest {
 
     @Test
     void readinessEndpointChecksDatabaseAndUploadEnforcesStorageQuotaAndSecurityHeaders() throws Exception {
-        mockMvc.perform(get("/api/health/ready"))
+        mockMvc.perform(get("/api/health/ready")
+                        .header("X-Request-Id", "audit-req-01"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"))
                 .andExpect(jsonPath("$.database").value("UP"))
+                .andExpect(header().string("X-Request-Id", "audit-req-01"))
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                 .andExpect(header().string("X-Frame-Options", "DENY"))
+                .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
                 .andExpect(header().string("Referrer-Policy", "strict-origin-when-cross-origin"));
 
         // Lower User A's quota to 10 bytes and verify upload of 16-byte PDF is rejected before touching Storage
@@ -851,6 +854,8 @@ class DocBackApiIntegrationTest {
     private byte[] buildTamperedSingleDocZip(UUID ownerId, UUID catId, String fileName, byte[] spoofBytes) throws Exception {
         UUID docId = UUID.randomUUID();
         String entryPath = "files/" + docId + "_" + fileName;
+        String checksumSha256 = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(spoofBytes));
         String manifestJson = """
                 {
                   "manifestVersion": "1.0",
@@ -866,12 +871,13 @@ class DocBackApiIntegrationTest {
                       "fileType": "PDF",
                       "mimeType": "application/pdf",
                       "fileSizeBytes": %d,
+                      "checksumSha256": "%s",
                       "categoryId": "%s",
                       "archiveEntryPath": "%s"
                     }
                   ]
                 }
-                """.formatted(ownerId, docId, fileName, spoofBytes.length, catId, entryPath);
+                """.formatted(ownerId, docId, fileName, spoofBytes.length, checksumSha256, catId, entryPath);
         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
         try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(baos)) {
             zos.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));

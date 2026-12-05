@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { AppBrand } from '@/components/common/AppBrand'
 import { ThemeToggle } from '@/components/common/ThemeToggle'
 import { Badge } from '@/components/ui/badge'
+import { appEnv } from '@/config/env'
 
 interface AuthLayoutProps {
   title: string
@@ -12,6 +13,8 @@ interface AuthLayoutProps {
 }
 
 export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
+  const isApiMode = appEnv.dataMode === 'api'
+
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <header className="flex items-center justify-between px-4 py-4 sm:px-8">
@@ -33,7 +36,9 @@ export function AuthLayout({ title, subtitle, children }: AuthLayoutProps) {
       <main className="flex flex-1 items-center justify-center px-4 py-8">
         <div className="w-full max-w-md space-y-6">
           <div className="text-center space-y-2">
-            <Badge variant="accent">Phase 1 Frontend Preview</Badge>
+            <Badge variant="accent">
+              {isApiMode ? 'Authenticated Student Vault' : 'Frontend Preview Mode'}
+            </Badge>
             <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
             <p className="text-sm text-muted-foreground">{subtitle}</p>
           </div>

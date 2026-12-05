@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import { LoadingState } from '@/components/common/LoadingState'
 import { AppLayout } from '@/components/layout/AppLayout'
 import { Toaster } from '@/components/ui/toaster'
@@ -67,39 +68,41 @@ export function App() {
     <ThemeProvider>
       <AppStateProvider>
         <BrowserRouter>
-          <Suspense
-            fallback={
-              <div className="p-6 max-w-4xl mx-auto">
-                <LoadingState variant="spinner" label="Loading DocBack..." />
-              </div>
-            }
-          >
-            <Routes>
-              {/* Public & Auth routes */}
-              <Route path="/" element={<LandingPage />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/register" element={<RegisterPage />} />
-              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-              <Route path="/auth/callback" element={<OAuthCallbackPage />} />
+          <ErrorBoundary homeHref="/">
+            <Suspense
+              fallback={
+                <div className="p-6 max-w-4xl mx-auto">
+                  <LoadingState variant="spinner" label="Loading DocBack..." />
+                </div>
+              }
+            >
+              <Routes>
+                {/* Public & Auth routes */}
+                <Route path="/" element={<LandingPage />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/register" element={<RegisterPage />} />
+                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                <Route path="/auth/callback" element={<OAuthCallbackPage />} />
 
-              {/* Authenticated Application Layout routes */}
-              <Route element={<AppLayout />}>
-                <Route path="/dashboard" element={<DashboardPage />} />
-                <Route path="/documents" element={<MyDocumentsPage />} />
-                <Route path="/documents/:id" element={<DocumentPreviewPage />} />
-                <Route path="/folders" element={<MyFoldersPage />} />
-                <Route path="/categories" element={<CategoriesPage />} />
-                <Route path="/upload" element={<UploadDocumentPage />} />
-                <Route path="/reminders" element={<RemindersPage />} />
-                <Route path="/backup" element={<BackupRecoveryPage />} />
-                <Route path="/profile" element={<ProfilePage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-              </Route>
+                {/* Authenticated Application Layout routes */}
+                <Route element={<AppLayout />}>
+                  <Route path="/dashboard" element={<DashboardPage />} />
+                  <Route path="/documents" element={<MyDocumentsPage />} />
+                  <Route path="/documents/:id" element={<DocumentPreviewPage />} />
+                  <Route path="/folders" element={<MyFoldersPage />} />
+                  <Route path="/categories" element={<CategoriesPage />} />
+                  <Route path="/upload" element={<UploadDocumentPage />} />
+                  <Route path="/reminders" element={<RemindersPage />} />
+                  <Route path="/backup" element={<BackupRecoveryPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/settings" element={<SettingsPage />} />
+                </Route>
 
-              {/* Catch-all fallback */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
+                {/* Catch-all fallback */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
           <Toaster />
         </BrowserRouter>
       </AppStateProvider>

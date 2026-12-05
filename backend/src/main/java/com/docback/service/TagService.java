@@ -9,6 +9,7 @@ import com.docback.exception.ConflictException;
 import com.docback.exception.ResourceNotFoundException;
 import com.docback.repository.DocumentTagRepository;
 import com.docback.repository.TagRepository;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,9 +34,15 @@ public class TagService {
 
     @Transactional(readOnly = true)
     public List<TagResponse> listTags(UUID userId) {
+        Map<UUID, Long> countsByTag = new HashMap<>();
+        for (Object[] row : documentTagRepository.countDocumentsByTagForUser(userId)) {
+            if (row[0] instanceof UUID tId && row[1] instanceof Number count) {
+                countsByTag.put(tId, count.longValue());
+            }
+        }
         return tagRepository.findAllByUserIdOrderByNameAsc(userId)
                 .stream()
-                .map(t -> toDto(t, userId))
+                .map(t -> toDto(t, countsByTag.getOrDefault(t.getId(), 0L)))
                 .toList();
     }
 
@@ -112,7 +119,10 @@ public class TagService {
     }
 
     private TagResponse toDto(Tag tag, UUID userId) {
-        long count = documentTagRepository.countByUserIdAndIdTagId(userId, tag.getId());
+        return toDto(tag, documentTagRepository.countByUserIdAndIdTagId(userId, tag.getId()));
+    }
+
+    private TagResponse toDto(Tag tag, long count) {
         return new TagResponse(
                 tag.getId(),
                 tag.getName(),

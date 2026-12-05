@@ -9,6 +9,7 @@ import com.docback.exception.ConflictException;
 import com.docback.exception.ResourceNotFoundException;
 import com.docback.repository.DocumentRepository;
 import com.docback.repository.FolderRepository;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,9 +35,15 @@ public class FolderService {
 
     @Transactional(readOnly = true)
     public List<FolderResponse> listFolders(UUID userId) {
+        Map<UUID, Long> countsByFolder = new HashMap<>();
+        for (Object[] row : documentRepository.countDocumentsByFolderForUser(userId)) {
+            if (row[0] instanceof UUID fId && row[1] instanceof Number count) {
+                countsByFolder.put(fId, count.longValue());
+            }
+        }
         return folderRepository.findAllByUserIdOrderByUpdatedAtDesc(userId)
                 .stream()
-                .map(f -> toDto(f, userId))
+                .map(f -> toDto(f, countsByFolder.getOrDefault(f.getId(), 0L)))
                 .toList();
     }
 
@@ -128,7 +135,10 @@ public class FolderService {
     }
 
     private FolderResponse toDto(Folder folder, UUID userId) {
-        long docCount = documentRepository.countByUserIdAndFolderId(userId, folder.getId());
+        return toDto(folder, documentRepository.countByUserIdAndFolderId(userId, folder.getId()));
+    }
+
+    private FolderResponse toDto(Folder folder, long docCount) {
         return new FolderResponse(
                 folder.getId(),
                 folder.getParentFolderId(),

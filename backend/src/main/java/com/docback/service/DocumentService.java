@@ -18,10 +18,13 @@ import com.docback.repository.CategoryRepository;
 import com.docback.repository.DocumentRepository;
 import com.docback.repository.DocumentTagRepository;
 import com.docback.repository.FolderRepository;
-import com.docback.repository.ProfileRepository;
 import com.docback.repository.TagRepository;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -36,7 +39,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -49,12 +54,14 @@ public class DocumentService {
     private final FolderRepository folderRepository;
     private final TagRepository tagRepository;
     private final DocumentTagRepository documentTagRepository;
-    private final ProfileRepository profileRepository;
     private final FileValidationService fileValidationService;
     private final FileScanService fileScanService;
     private final StorageService storageService;
+    private final StorageQuotaService storageQuotaService;
     private final ActivityLogService activityLogService;
     private final DocBackProperties properties;
+    private final TransactionTemplate readTxTemplate;
+    private final TransactionTemplate writeTxTemplate;
 
     public DocumentService(
             DocumentRepository documentRepository,
@@ -62,23 +69,27 @@ public class DocumentService {
             FolderRepository folderRepository,
             TagRepository tagRepository,
             DocumentTagRepository documentTagRepository,
-            ProfileRepository profileRepository,
             FileValidationService fileValidationService,
             FileScanService fileScanService,
             StorageService storageService,
+            StorageQuotaService storageQuotaService,
             ActivityLogService activityLogService,
-            DocBackProperties properties) {
+            DocBackProperties properties,
+            PlatformTransactionManager transactionManager) {
         this.documentRepository = documentRepository;
         this.categoryRepository = categoryRepository;
         this.folderRepository = folderRepository;
         this.tagRepository = tagRepository;
         this.documentTagRepository = documentTagRepository;
-        this.profileRepository = profileRepository;
         this.fileValidationService = fileValidationService;
         this.fileScanService = fileScanService;
         this.storageService = storageService;
+        this.storageQuotaService = storageQuotaService;
         this.activityLogService = activityLogService;
         this.properties = properties;
+        this.writeTxTemplate = new TransactionTemplate(transactionManager);
+        this.readTxTemplate = new TransactionTemplate(transactionManager);
+        this.readTxTemplate.setReadOnly(true);
     }
 
     @Transactional(readOnly = true)
@@ -116,7 +127,8 @@ public class DocumentService {
         Map<UUID, String> categoryNames = categoryRepository.findAllByUserIdOrderBySystemDescNameAsc(userId)
                 .stream()
                 .collect(Collectors.toMap(Category::getId, Category::getName, (a, b) -> a));
-        Map<UUID, List<TagSummary>> tagsByDocument = buildDocumentTagMap(userId);
+        List<UUID> pageDocIds = result.getContent().stream().map(Document::getId).toList();
+        Map<UUID, List<TagSummary>> tagsByDocument = buildDocumentTagMap(userId, pageDocIds);
 
         return new PagedResponse<>(
                 result.getContent().stream()
@@ -135,7 +147,6 @@ public class DocumentService {
         return toSingleDto(userId, doc);
     }
 
-    @Transactional
     public DocumentResponse uploadDocument(
             UUID userId,
             MultipartFile file,
@@ -152,75 +163,97 @@ public class DocumentService {
         }
         validateDates(issueDate, expiryDate);
 
-        Category category = categoryRepository.findByIdAndUserId(categoryId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Category not found."));
-        if (folderId != null && !folderRepository.existsByIdAndUserId(folderId, userId)) {
-            throw new ResourceNotFoundException("Folder not found.");
-        }
-
-        List<Tag> verifiedTags = resolveOwnedTags(userId, tagIds);
-        FileValidationService.ValidatedUpload validated = fileValidationService.validate(file);
-        fileScanService.scan(validated.fileName(), validated.mimeType(), validated.bytes());
-
-        long currentUsed = documentRepository.sumFileSizeBytesByUserId(userId);
-        profileRepository.findById(userId).ifPresent(profile -> {
-            if (currentUsed + validated.fileSizeBytes() > profile.getStorageQuotaBytes()) {
-                throw new BadRequestException("Uploading this document exceeds your storage quota.");
+        // Verify ownership in a short read-only transaction before staging or reserving quota
+        UploadTargets targets = readTxTemplate.execute(status -> {
+            Category category = categoryRepository.findByIdAndUserId(categoryId, userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Category not found."));
+            if (folderId != null && !folderRepository.existsByIdAndUserId(folderId, userId)) {
+                throw new ResourceNotFoundException("Folder not found.");
             }
+            List<Tag> verifiedTags = resolveOwnedTags(userId, tagIds);
+            return new UploadTargets(category.getId(), verifiedTags);
         });
 
+        Path tempFile = null;
+        StorageQuotaService.ReservationHandle reservation = StorageQuotaService.ReservationHandle.noop();
+        boolean uploadedToStorage = false;
         UUID documentId = UUID.randomUUID();
         String bucket = properties.getSupabase().getDocumentsBucket();
-        // Backend constructs the storage path exclusively from the authenticated user's UUID
-        String storagePath = userId + "/" + documentId + "/" + validated.fileName();
-
-        storageService.uploadObject(bucket, storagePath, validated.mimeType(), validated.bytes());
+        String storagePath = null;
 
         try {
-            Document doc = new Document();
-            doc.setId(documentId);
-            doc.setUserId(userId);
-            doc.setCategoryId(category.getId());
-            doc.setFolderId(folderId);
-            doc.setTitle(title.trim());
-            doc.setFileName(validated.fileName());
-            doc.setFileType(validated.fileType());
-            doc.setMimeType(validated.mimeType());
-            doc.setFileSizeBytes(validated.fileSizeBytes());
-            doc.setStorageBucket(bucket);
-            doc.setStoragePath(storagePath);
-            doc.setChecksumSha256(validated.checksumSha256());
-            doc.setIssueDate(issueDate);
-            doc.setExpiryDate(expiryDate);
-            doc.setDescription(description != null && !description.isBlank() ? description.trim() : null);
+            tempFile = Files.createTempFile("docback-upload-", ".tmp");
+            FileValidationService.ValidatedFileMeta validated = fileValidationService.validateToTempFile(file, tempFile);
+            fileScanService.scanFile(validated.fileName(), validated.mimeType(), tempFile);
 
-            Document saved = documentRepository.save(doc);
-
-            if (!verifiedTags.isEmpty()) {
-                List<DocumentTag> associations = verifiedTags.stream().map(tag -> {
-                    DocumentTag dt = new DocumentTag();
-                    dt.setId(new DocumentTagId(saved.getId(), tag.getId()));
-                    dt.setUserId(userId);
-                    return dt;
-                }).toList();
-                documentTagRepository.saveAll(associations);
-            }
-
-            activityLogService.record(
+            // Reserve quota atomically (locks user's Profile briefly) and release DB connection before Storage HTTP
+            reservation = storageQuotaService.reserve(
                     userId,
-                    "document",
-                    saved.getId(),
-                    "document.uploaded",
-                    Map.of("title", saved.getTitle(), "fileType", saved.getFileType()));
-            return toSingleDto(userId, saved);
+                    validated.fileSizeBytes(),
+                    "Uploading this document exceeds your storage quota.");
+
+            // Backend constructs the storage path exclusively from the authenticated user's UUID
+            storagePath = userId + "/" + documentId + "/" + validated.fileName();
+            uploadTempFileToStorage(bucket, storagePath, validated.mimeType(), tempFile);
+            uploadedToStorage = true;
+
+            String finalStoragePath = storagePath;
+            return storageQuotaService.commitWithQuotaVerification(
+                    userId,
+                    reservation,
+                    "Uploading this document exceeds your storage quota.",
+                    () -> {
+                        Document doc = new Document();
+                        doc.setId(documentId);
+                        doc.setUserId(userId);
+                        doc.setCategoryId(targets.categoryId());
+                        doc.setFolderId(folderId);
+                        doc.setTitle(title.trim());
+                        doc.setFileName(validated.fileName());
+                        doc.setFileType(validated.fileType());
+                        doc.setMimeType(validated.mimeType());
+                        doc.setFileSizeBytes(validated.fileSizeBytes());
+                        doc.setStorageBucket(bucket);
+                        doc.setStoragePath(finalStoragePath);
+                        doc.setChecksumSha256(validated.checksumSha256());
+                        doc.setIssueDate(issueDate);
+                        doc.setExpiryDate(expiryDate);
+                        doc.setDescription(description != null && !description.isBlank() ? description.trim() : null);
+
+                        Document saved = documentRepository.save(doc);
+
+                        if (!targets.verifiedTags().isEmpty()) {
+                            List<DocumentTag> associations = targets.verifiedTags().stream().map(tag -> {
+                                DocumentTag dt = new DocumentTag();
+                                dt.setId(new DocumentTagId(saved.getId(), tag.getId()));
+                                dt.setUserId(userId);
+                                return dt;
+                            }).toList();
+                            documentTagRepository.saveAll(associations);
+                        }
+
+                        activityLogService.record(
+                                userId,
+                                "document",
+                                saved.getId(),
+                                "document.uploaded",
+                                Map.of("title", saved.getTitle(), "fileType", saved.getFileType()));
+                        return toSingleDto(userId, saved);
+                    });
+        } catch (IOException ex) {
+            throw new BadRequestException("Unable to stage uploaded file safely.");
         } catch (RuntimeException ex) {
-            // Partial-failure cleanup: remove uploaded storage object if metadata persistence fails
-            try {
-                storageService.deleteObject(bucket, storagePath);
-            } catch (RuntimeException cleanupEx) {
-                log.warn("Failed to roll back storage object after DB error for document {}", documentId);
+            if (uploadedToStorage && storagePath != null) {
+                try {
+                    storageService.deleteObject(bucket, storagePath);
+                } catch (RuntimeException cleanupEx) {
+                    log.warn("Failed to roll back storage object after DB error for document {}", documentId);
+                }
             }
             throw ex;
+        } finally {
+            reservation.release();
+            deleteTempFileQuietly(tempFile);
         }
     }
 
@@ -341,46 +374,73 @@ public class DocumentService {
         return toSingleDto(userId, doc);
     }
 
-    @Transactional
     public void deleteDocument(UUID userId, UUID documentId) {
-        Document doc = documentRepository.findByIdAndUserId(documentId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document not found."));
+        DocumentTarget target = readTxTemplate.execute(status -> {
+            Document doc = documentRepository.findByIdAndUserId(documentId, userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Document not found."));
+            return new DocumentTarget(doc.getId(), doc.getTitle(), doc.getFileName(), doc.getStorageBucket(), doc.getStoragePath());
+        });
 
-        // Delete private storage object first so DB deletion does not leave orphaned private blobs
-        storageService.deleteObject(doc.getStorageBucket(), doc.getStoragePath());
+        // Delete private storage object outside DB transaction so no connection is held across HTTP
+        storageService.deleteObject(target.storageBucket(), target.storagePath());
 
-        String title = doc.getTitle();
-        documentRepository.delete(doc);
-        activityLogService.record(
-                userId,
-                "document",
-                documentId,
-                "document.deleted",
-                Map.of("title", title));
+        writeTxTemplate.executeWithoutResult(status -> {
+            documentTagRepository.deleteAllByUserIdAndIdDocumentId(userId, documentId);
+            documentRepository.findByIdAndUserId(documentId, userId).ifPresent(doc -> {
+                documentRepository.delete(doc);
+                activityLogService.record(
+                        userId,
+                        "document",
+                        documentId,
+                        "document.deleted",
+                        Map.of("title", target.title()));
+            });
+        });
     }
 
-    @Transactional
     public SignedDownloadResponse createDownloadLink(UUID userId, UUID documentId) {
-        Document doc = documentRepository.findByIdAndUserId(documentId, userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Document not found."));
+        DocumentTarget target = readTxTemplate.execute(status -> {
+            Document doc = documentRepository.findByIdAndUserId(documentId, userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Document not found."));
+            return new DocumentTarget(doc.getId(), doc.getTitle(), doc.getFileName(), doc.getStorageBucket(), doc.getStoragePath());
+        });
 
         int expiresIn = properties.getSupabase().getSignedUrlExpirySeconds();
         StorageService.SignedUrlResult result = storageService.createSignedDownloadUrl(
-                doc.getStorageBucket(),
-                doc.getStoragePath(),
+                target.storageBucket(),
+                target.storagePath(),
                 expiresIn);
 
-        activityLogService.record(
+        writeTxTemplate.executeWithoutResult(status -> activityLogService.record(
                 userId,
                 "document",
-                doc.getId(),
+                target.id(),
                 "document.download_requested",
-                Map.of("title", doc.getTitle()));
+                Map.of("title", target.title())));
         return new SignedDownloadResponse(
                 result.signedUrl(),
                 expiresIn,
                 result.expiresAt(),
-                doc.getFileName());
+                target.fileName());
+    }
+
+    private void uploadTempFileToStorage(String bucket, String storagePath, String contentType, Path sourceFile)
+            throws IOException {
+        if (storageService instanceof StreamingStorageService streaming) {
+            streaming.uploadFile(bucket, storagePath, contentType, sourceFile);
+            return;
+        }
+        storageService.uploadObject(bucket, storagePath, contentType, Files.readAllBytes(sourceFile));
+    }
+
+    private void deleteTempFileQuietly(Path tempFile) {
+        if (tempFile != null) {
+            try {
+                Files.deleteIfExists(tempFile);
+            } catch (IOException ignored) {
+                // Best-effort cleanup
+            }
+        }
     }
 
     private List<Tag> resolveOwnedTags(UUID userId, List<UUID> tagIds) {
@@ -398,7 +458,10 @@ public class DocumentService {
         return tags;
     }
 
-    private Map<UUID, List<TagSummary>> buildDocumentTagMap(UUID userId) {
+    private Map<UUID, List<TagSummary>> buildDocumentTagMap(UUID userId, Collection<UUID> documentIds) {
+        if (documentIds == null || documentIds.isEmpty()) {
+            return Map.of();
+        }
         Map<UUID, TagSummary> tagSummaryById = tagRepository.findAllByUserIdOrderByNameAsc(userId)
                 .stream()
                 .collect(Collectors.toMap(
@@ -407,7 +470,7 @@ public class DocumentService {
                         (a, b) -> a));
 
         Map<UUID, List<TagSummary>> result = new HashMap<>();
-        for (DocumentTag assoc : documentTagRepository.findAllByUserId(userId)) {
+        for (DocumentTag assoc : documentTagRepository.findAllByUserIdAndIdDocumentIdIn(userId, documentIds)) {
             TagSummary summary = tagSummaryById.get(assoc.getId().getTagId());
             if (summary != null) {
                 result.computeIfAbsent(assoc.getId().getDocumentId(), k -> new ArrayList<>()).add(summary);
@@ -415,6 +478,17 @@ public class DocumentService {
         }
         result.values().forEach(list -> list.sort(Comparator.comparing(TagSummary::name, String.CASE_INSENSITIVE_ORDER)));
         return result;
+    }
+
+    private record UploadTargets(UUID categoryId, List<Tag> verifiedTags) {
+    }
+
+    private record DocumentTarget(
+            UUID id,
+            String title,
+            String fileName,
+            String storageBucket,
+            String storagePath) {
     }
 
     private void validateDates(LocalDate issueDate, LocalDate expiryDate) {

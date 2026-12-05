@@ -19,10 +19,17 @@ spring:
       connection-timeout: 15000
       idle-timeout: 300000
       max-lifetime: 1800000
+      leak-detection-threshold: 25000
+      data-source-properties:
+        connectTimeout: 10
+        socketTimeout: 20
+        tcpKeepAlive: true
   jpa:
     show-sql: false
 
 logging:
+  pattern:
+    level: "%5p [req:%X{requestId:-none}]"
   level:
     root: INFO
     com.docback: INFO

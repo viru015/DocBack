@@ -346,7 +346,9 @@ export function SettingsPage() {
               Security Information
             </CardTitle>
             <CardDescription>
-              Phase 1 frontend environment status and session controls.
+              {isApiMode
+                ? 'Backend environment status and active session controls.'
+                : 'Frontend demo environment status and session controls.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">

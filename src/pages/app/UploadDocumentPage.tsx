@@ -217,7 +217,7 @@ export function UploadDocumentPage() {
     if (isApiMode) {
       setFileError(null)
       setIsApiUploading(true)
-      setUploadProgress(15)
+      setUploadProgress(0)
       try {
         const createdIds: string[] = []
         const multi = validated.length > 1
@@ -355,16 +355,27 @@ export function UploadDocumentPage() {
             />
 
             {isUploading && (
-              <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5">
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5"
+              >
                 <div className="flex items-center justify-between text-xs font-medium">
                   <span>
-                    {isApiMode ? 'Uploading' : 'Simulating upload'} (
+                    {isApiMode ? 'Uploading to private vault' : 'Simulating upload'} (
                     {(pendingJob?.items.length ?? queuedItems.length)}{' '}
                     {(pendingJob?.items.length ?? queuedItems.length) === 1 ? 'file' : 'files'})...
                   </span>
-                  <span>{uploadProgress}%</span>
+                  <span>
+                    {isApiMode && (queuedItems.length <= 1 || uploadProgress === 0)
+                      ? 'In progress'
+                      : `${uploadProgress}%`}
+                  </span>
                 </div>
-                <Progress value={uploadProgress} />
+                <Progress
+                  value={isApiMode && queuedItems.length <= 1 ? 100 : uploadProgress}
+                  className={isApiMode && uploadProgress === 0 ? 'animate-pulse' : undefined}
+                />
                 {!isApiMode && (
                   <div className="flex justify-end">
                     <Button

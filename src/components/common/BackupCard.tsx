@@ -1,4 +1,4 @@
-import { Archive, CheckCircle2, Download, RotateCcw } from 'lucide-react'
+import { Archive, CheckCircle2, Download, RotateCcw, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -11,6 +11,7 @@ interface BackupCardProps {
   onDownload: (backup: BackupRecord) => void
   onValidate?: (backup: BackupRecord) => void
   onRestore: (backup: BackupRecord) => void
+  onDelete?: (backup: BackupRecord) => void
 }
 
 export function BackupCard({
@@ -19,6 +20,7 @@ export function BackupCard({
   onDownload,
   onValidate,
   onRestore,
+  onDelete,
 }: BackupCardProps) {
   const isPositiveStatus =
     backup.status === 'completed' ||
@@ -26,6 +28,7 @@ export function BackupCard({
     backup.status === 'Completed (Simulated)' ||
     backup.status === 'Validated (Ready)'
   const isFailed = backup.status === 'failed'
+  const isProcessing = isApiMode && backup.status === 'processing'
   const isActionDisabled =
     isApiMode &&
     backup.status !== 'completed' &&
@@ -92,6 +95,20 @@ export function BackupCard({
             <RotateCcw className="h-4 w-4" />
             Restore
           </Button>
+          {onDelete && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isProcessing}
+              aria-label={`Delete backup ${backup.name}`}
+              onClick={() => onDelete(backup)}
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </Button>
+          )}
         </div>
       </CardContent>
     </Card>

@@ -36,6 +36,7 @@ import {
   createAccountDeletionController,
 } from '@/services/accountDeletionFlow'
 import { createAuthRequestRunner, StaleAuthOperationError } from '@/services/authRequestRunner'
+import { createCrossTabAuthSync } from '@/services/crossTabAuthSync'
 import {
   docbackApi,
   type BackendActivityLog,
@@ -241,6 +242,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     isApiMode ? supabaseAuthClient.hasRecentReauthentication() : false,
   )
   const deletingAccountRef = useRef(false)
+  const crossTabAuthSyncRef = useRef<ReturnType<typeof createCrossTabAuthSync> | null>(null)
+  const activeAuthIdentityRef = useRef<{ userId: string; authOrigin: string } | null>(null)
   const isAuthenticatedRef = useRef(isAuthenticated)
   useEffect(() => {
     isAuthenticatedRef.current = isAuthenticated
@@ -248,6 +251,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const syncAuthMetadata = useCallback(() => {
     if (!isApiMode) return
+    const session = supabaseAuthClient.getStoredSession()
+    activeAuthIdentityRef.current = session
+      ? { userId: session.user.id, authOrigin: session.authOrigin || appEnv.supabaseUrl }
+      : null
     setAuthProvider(supabaseAuthClient.getAuthProvider())
     setHasRecentReauth(supabaseAuthClient.hasRecentReauthentication())
   }, [])
@@ -389,10 +396,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         error instanceof SessionExpiredError
       ) {
         const envMismatch = getEnvConfigMismatchWarning(appEnv)
+        const current = supabaseAuthClient.getStoredSession()
+        const identity = current
+          ? { userId: current.user.id, authOrigin: current.authOrigin || appEnv.supabaseUrl }
+          : activeAuthIdentityRef.current
         supabaseAuthClient.clearLocalAuthState()
         syncAuthMetadata()
         setIsAuthenticated(false)
         clearApiState()
+        if (identity) {
+          crossTabAuthSyncRef.current?.broadcastSignedOut(identity.userId, identity.authOrigin)
+        }
         pushToast({
           title: envMismatch ? 'Environment configuration mismatch' : 'Session expired',
           description: envMismatch || 'Please sign in again to continue.',
@@ -486,6 +500,36 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }, 0)
     return () => window.clearTimeout(timer)
   }, [isAuthenticated, refreshWorkspaceData])
+
+  // Synchronize explicit sign-out / session invalidation across tabs via non-token BroadcastChannel events
+  useEffect(() => {
+    if (!isApiMode || typeof window === 'undefined') return
+    const initial = supabaseAuthClient.getStoredSession()
+    if (initial) {
+      activeAuthIdentityRef.current = {
+        userId: initial.user.id,
+        authOrigin: initial.authOrigin || appEnv.supabaseUrl,
+      }
+    }
+    const sync = createCrossTabAuthSync({
+      getCurrentSession: () => supabaseAuthClient.getStoredSession(),
+      getConfiguredAuthOrigin: () => appEnv.supabaseUrl,
+      onRemoteSignedOut: () => {
+        if (!isAuthenticatedRef.current && !supabaseAuthClient.getStoredSession()) return
+        supabaseAuthClient.clearLocalAuthState()
+        syncAuthMetadata()
+        setIsAuthenticated(false)
+        clearApiState()
+      },
+    })
+    crossTabAuthSyncRef.current = sync
+    return () => {
+      sync.close()
+      if (crossTabAuthSyncRef.current === sync) {
+        crossTabAuthSyncRef.current = null
+      }
+    }
+  }, [clearApiState, syncAuthMetadata])
 
   const loginDemo = useCallback(
     (email?: string) => {
@@ -639,6 +683,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
 
         let reauthCompleted = false
+        const current = supabaseAuthClient.getStoredSession()
+        const deletionIdentity = current
+          ? { userId: current.user.id, authOrigin: current.authOrigin || appEnv.supabaseUrl }
+          : activeAuthIdentityRef.current
         const controller = createAccountDeletionController({
           getAuthProvider: () => supabaseAuthClient.getAuthProvider(),
           hasRecentReauthentication: () => supabaseAuthClient.hasRecentReauthentication(),
@@ -676,6 +724,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           throw error
         }
 
+        if (deletionIdentity) {
+          crossTabAuthSyncRef.current?.broadcastSignedOut(
+            deletionIdentity.userId,
+            deletionIdentity.authOrigin,
+          )
+        }
+        activeAuthIdentityRef.current = null
         pushToast({
           title: 'Account deleted',
           description: 'Your DocBack account, stored files, and backups have been permanently deleted.',
@@ -691,11 +746,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const logoutDemo = useCallback(() => {
     if (isApiMode) {
       const session = supabaseAuthClient.getStoredSession()
+      const identity = session
+        ? { userId: session.user.id, authOrigin: session.authOrigin || appEnv.supabaseUrl }
+        : activeAuthIdentityRef.current
       // signOut synchronously clears PKCE + sessionStorage and advances sessionGeneration before remote logout runs.
       void supabaseAuthClient.signOut(session?.accessToken)
       syncAuthMetadata()
       setIsAuthenticated(false)
       clearApiState()
+      if (identity) {
+        crossTabAuthSyncRef.current?.broadcastSignedOut(identity.userId, identity.authOrigin)
+      }
       pushToast({
         title: 'Signed out',
         description: 'Your Supabase session has been closed.',
@@ -779,7 +840,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         pages: input.fileType === 'PDF' ? 1 : undefined,
         description:
           input.description?.trim() ||
-          'Uploaded in local browser simulation mode for Phase 1 frontend preview.',
+          'Uploaded in local browser demo mode.',
         localPreviewUrl: input.localPreviewUrl,
         mockPreviewSummary: {
           issuer: 'Local Frontend Upload Simulation',
@@ -1061,7 +1122,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
       pushToast({
         title: 'Simulated download started',
-        description: `Mock download for "${doc.fileName}" (Phase 1 frontend demo — no remote file transfer).`,
+        description: `Demo preview download for "${doc.fileName}" (no remote file transfer).`,
         variant: 'default',
       })
     },
@@ -1747,6 +1808,44 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [handleApiFailure, pushToast, runWithAuth],
   )
 
+  const deleteBackup = useCallback(
+    async (backup: BackupRecord) => {
+      if (!isApiMode) {
+        setBackups((prev) => prev.filter((b) => b.id !== backup.id))
+        recordActivity(
+          'backup',
+          'backup.deleted',
+          `Deleted simulated backup "${backup.name}"`,
+          backup.id,
+        )
+        pushToast({
+          title: 'Backup deleted',
+          description: `"${backup.name}" removed from demo history.`,
+          variant: 'default',
+        })
+        return
+      }
+
+      const opGeneration = supabaseAuthClient.getSessionGeneration()
+      try {
+        await runWithAuth((token) => docbackApi.deleteBackup(token, backup.id))
+        if (supabaseAuthClient.getSessionGeneration() !== opGeneration) {
+          throw new StaleAuthOperationError()
+        }
+        setBackups((prev) => prev.filter((b) => b.id !== backup.id))
+        pushToast({
+          title: 'Backup deleted',
+          description: `"${backup.name}" removed from private backups storage and history.`,
+          variant: 'default',
+        })
+      } catch (error) {
+        handleApiFailure(error, 'Failed to delete backup')
+        throw error
+      }
+    },
+    [handleApiFailure, pushToast, recordActivity, runWithAuth],
+  )
+
   const restoreBackupArchive = useCallback(
     async (
       backup: BackupRecord,
@@ -1813,10 +1912,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!isApiMode) {
         return backup.documentCount
       }
+      const opGeneration = supabaseAuthClient.getSessionGeneration()
       try {
         const validation = await runWithAuth((token) =>
           docbackApi.validateBackupRestore(token, backup.id),
         )
+        if (supabaseAuthClient.getSessionGeneration() !== opGeneration) {
+          throw new StaleAuthOperationError()
+        }
         setBackups((prev) =>
           prev.map((b) =>
             b.id === backup.id ? { ...b, status: 'Validated (Ready)' } : b,
@@ -2043,6 +2146,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       deleteReminder,
       createSimulatedBackup,
       simulateDownloadBackup,
+      deleteBackup,
       simulateRestoreBackup,
       validateBackupArchive,
       restoreBackupArchive,
@@ -2105,6 +2209,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       deleteReminder,
       createSimulatedBackup,
       simulateDownloadBackup,
+      deleteBackup,
       simulateRestoreBackup,
       validateBackupArchive,
       restoreBackupArchive,

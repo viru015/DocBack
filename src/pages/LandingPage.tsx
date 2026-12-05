@@ -59,7 +59,7 @@ const WORKFLOW_STEPS = [
     icon: UploadCloud,
     title: 'Upload & Classify',
     description:
-      'Add PDFs or scans up to 20 MB, assign a category such as Academic or Career, and record issue or expiry dates.',
+      'Add PDFs or scans up to 10 MB, assign a category such as Academic or Career, and record issue or expiry dates.',
   },
   {
     step: '02',
@@ -78,7 +78,8 @@ const WORKFLOW_STEPS = [
 ]
 
 export function LandingPage() {
-  const { isAuthenticated } = useAppState()
+  const { dataMode, isAuthenticated } = useAppState()
+  const isApiMode = dataMode === 'api'
 
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
@@ -143,7 +144,9 @@ export function LandingPage() {
                 </Button>
                 {isAuthenticated && (
                   <Button asChild variant="secondary" size="lg">
-                    <Link to="/dashboard">Preview Demo Dashboard</Link>
+                    <Link to="/dashboard">
+                      {isApiMode ? 'Open Workspace' : 'Preview Demo Dashboard'}
+                    </Link>
                   </Button>
                 )}
               </div>
@@ -354,7 +357,7 @@ export function LandingPage() {
             <Link to="/forgot-password" className="hover:text-foreground transition-colors">
               Reset Password
             </Link>
-            <span>© {CURRENT_YEAR} DocBack (Frontend Phase 1)</span>
+            <span>© {CURRENT_YEAR} DocBack</span>
           </div>
         </div>
       </footer>

@@ -49,6 +49,12 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
 
     long countByUserIdAndArchivedFalse(UUID userId);
 
+    @Query("SELECT d.folderId, COUNT(d) FROM Document d WHERE d.userId = :userId AND d.folderId IS NOT NULL GROUP BY d.folderId")
+    List<Object[]> countDocumentsByFolderForUser(@Param("userId") UUID userId);
+
+    @Query("SELECT d.categoryId, COUNT(d) FROM Document d WHERE d.userId = :userId GROUP BY d.categoryId")
+    List<Object[]> countDocumentsByCategoryForUser(@Param("userId") UUID userId);
+
     @Query("SELECT COALESCE(SUM(d.fileSizeBytes), 0) FROM Document d WHERE d.userId = :userId")
     long sumFileSizeBytesByUserId(@Param("userId") UUID userId);
 

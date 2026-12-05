@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useAppState } from '@/hooks/useAppState'
 import type { DocumentItem } from '@/types'
 
 interface DocumentActionsMenuProps {
@@ -33,6 +34,9 @@ export function DocumentActionsMenu({
   onMove,
   onDelete,
 }: DocumentActionsMenuProps) {
+  const { dataMode } = useAppState()
+  const isApiMode = dataMode === 'api'
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -57,7 +61,7 @@ export function DocumentActionsMenu({
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => onDownload(document)}>
           <Download className="h-4 w-4" />
-          Download (Mock)
+          {isApiMode ? 'Download' : 'Download (Mock)'}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => onMove(document)}>
           <FolderInput className="h-4 w-4" />

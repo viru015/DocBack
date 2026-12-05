@@ -8,6 +8,7 @@ import com.docback.exception.ConflictException;
 import com.docback.exception.ResourceNotFoundException;
 import com.docback.repository.CategoryRepository;
 import com.docback.repository.DocumentRepository;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -33,9 +34,15 @@ public class CategoryService {
 
     @Transactional(readOnly = true)
     public List<CategoryResponse> listCategories(UUID userId) {
+        Map<UUID, Long> countsByCategory = new HashMap<>();
+        for (Object[] row : documentRepository.countDocumentsByCategoryForUser(userId)) {
+            if (row[0] instanceof UUID cId && row[1] instanceof Number count) {
+                countsByCategory.put(cId, count.longValue());
+            }
+        }
         return categoryRepository.findAllByUserIdOrderBySystemDescNameAsc(userId)
                 .stream()
-                .map(c -> toDto(c, userId))
+                .map(c -> toDto(c, countsByCategory.getOrDefault(c.getId(), 0L)))
                 .toList();
     }
 
@@ -109,7 +116,10 @@ public class CategoryService {
     }
 
     private CategoryResponse toDto(Category category, UUID userId) {
-        long docCount = documentRepository.countByUserIdAndCategoryId(userId, category.getId());
+        return toDto(category, documentRepository.countByUserIdAndCategoryId(userId, category.getId()));
+    }
+
+    private CategoryResponse toDto(Category category, long docCount) {
         return new CategoryResponse(
                 category.getId(),
                 category.getName(),

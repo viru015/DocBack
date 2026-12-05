@@ -1,6 +1,10 @@
 import { appEnv } from '../config/env.ts'
 
 export const MAX_COLD_START_WAIT_MS = 195_000
+export const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
+export const DEFAULT_GET_ATTEMPT_TIMEOUT_MS = 65_000
+export const DEFAULT_MULTIPART_TIMEOUT_MS = 120_000
+export const DEFAULT_BACKUP_OPERATION_TIMEOUT_MS = 120_000
 const RETRY_DELAYS_MS = [
   2_000, 4_000, 8_000, 12_000, 15_000, 20_000, 20_000, 20_000, 25_000, 25_000, 25_000, 25_000,
 ]
@@ -32,6 +36,7 @@ export interface RequestOptions {
   body?: unknown
   isMultipart?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 export interface ApiClientDeps {
@@ -40,6 +45,14 @@ export interface ApiClientDeps {
   sleepImpl: (ms: number, signal?: AbortSignal) => Promise<void>
   nowMs: () => number
   maxColdStartWaitMs?: number
+  defaultTimeoutMs?: number
+}
+
+function createCorrelationId(): string {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -93,9 +106,10 @@ export function createApiClient(deps: ApiClientDeps) {
   }
 
   async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', token, body, isMultipart = false, signal } = options
+    const { method = 'GET', token, body, isMultipart = false, signal, timeoutMs } = options
     const headers = new Headers()
     headers.set('Accept', 'application/json')
+    headers.set('X-Request-Id', createCorrelationId())
 
     if (token) {
       headers.set('Authorization', `Bearer ${token}`)
@@ -115,21 +129,54 @@ export function createApiClient(deps: ApiClientDeps) {
     const allowRetry = method === 'GET'
     const startMs = deps.nowMs()
     const maxWaitMs = deps.maxColdStartWaitMs ?? MAX_COLD_START_WAIT_MS
+    const attemptTimeoutMs =
+      timeoutMs ??
+      deps.defaultTimeoutMs ??
+      (isMultipart
+        ? DEFAULT_MULTIPART_TIMEOUT_MS
+        : method === 'GET'
+          ? DEFAULT_GET_ATTEMPT_TIMEOUT_MS
+          : DEFAULT_REQUEST_TIMEOUT_MS)
     let markedWaking = false
     let attempt = 0
 
     try {
       while (true) {
-        let response: Response
+        const timeoutController = new AbortController()
+        let timedOut = false
+        let attemptSignal: AbortSignal = timeoutController.signal
+        const onCallerAbort = () => timeoutController.abort()
+
+        if (signal) {
+          if (signal.aborted) {
+            throw new DOMException('The operation was aborted.', 'AbortError')
+          }
+          signal.addEventListener('abort', onCallerAbort, { once: true })
+        }
+
+        const attemptTimer =
+          attemptTimeoutMs > 0
+            ? setTimeout(() => {
+                timedOut = true
+                timeoutController.abort()
+              }, attemptTimeoutMs)
+            : undefined
+
+        type AttemptOutcome =
+          | { kind: 'retry'; waitMs: number }
+          | { kind: 'no-content' }
+          | { kind: 'response'; status: number; ok: boolean; text: string }
+
+        let outcome: AttemptOutcome
         try {
-          response = await invokeFetch(url, {
+          const response = await invokeFetch(url, {
             method,
             headers,
             body: resolvedBody,
-            signal,
+            signal: attemptSignal,
           })
-        } catch (err) {
-          if (allowRetry && isTransientNetworkError(err)) {
+
+          if (allowRetry && isColdStartStatus(response.status)) {
             const elapsed = deps.nowMs() - startMs
             const remaining = maxWaitMs - elapsed
             if (remaining > 0 && attempt < RETRY_DELAYS_MS.length) {
@@ -137,55 +184,79 @@ export function createApiClient(deps: ApiClientDeps) {
                 markedWaking = true
                 setWakingDelta(1)
               }
-              const waitMs = Math.min(RETRY_DELAYS_MS[attempt], remaining)
-              attempt++
-              await deps.sleepImpl(waitMs, signal)
-              continue
+              void response.body?.cancel?.().catch(() => {})
+              outcome = { kind: 'retry', waitMs: Math.min(RETRY_DELAYS_MS[attempt], remaining) }
+            } else {
+              const text = await response.text()
+              outcome = { kind: 'response', status: response.status, ok: response.ok, text }
             }
+          } else if (response.status === 204) {
+            outcome = { kind: 'no-content' }
+          } else {
+            const text = await response.text()
+            outcome = { kind: 'response', status: response.status, ok: response.ok, text }
           }
-          if (markedWaking) {
+        } catch (err) {
+          const normalizedErr = timedOut
+            ? new ApiError(504, 'Request timed out. Please check your connection and try again.')
+            : err
+          const retryableTimeout = timedOut && allowRetry
+          if (allowRetry && (retryableTimeout || isTransientNetworkError(normalizedErr))) {
+            const elapsed = deps.nowMs() - startMs
+            const remaining = maxWaitMs - elapsed
+            if (remaining > 0 && attempt < RETRY_DELAYS_MS.length) {
+              if (!markedWaking) {
+                markedWaking = true
+                setWakingDelta(1)
+              }
+              outcome = { kind: 'retry', waitMs: Math.min(RETRY_DELAYS_MS[attempt], remaining) }
+            } else if (markedWaking) {
+              throw new ApiError(
+                503,
+                'Backend server did not finish waking up in time (~3 minutes). Click Retry Connection to try again.',
+              )
+            } else {
+              throw normalizedErr
+            }
+          } else if (markedWaking) {
             throw new ApiError(
               503,
               'Backend server did not finish waking up in time (~3 minutes). Click Retry Connection to try again.',
             )
+          } else {
+            throw normalizedErr
           }
-          throw err
+        } finally {
+          if (attemptTimer !== undefined) {
+            clearTimeout(attemptTimer)
+          }
+          signal?.removeEventListener('abort', onCallerAbort)
         }
 
-        if (allowRetry && isColdStartStatus(response.status)) {
-          const elapsed = deps.nowMs() - startMs
-          const remaining = maxWaitMs - elapsed
-          if (remaining > 0 && attempt < RETRY_DELAYS_MS.length) {
-            if (!markedWaking) {
-              markedWaking = true
-              setWakingDelta(1)
-            }
-            const waitMs = Math.min(RETRY_DELAYS_MS[attempt], remaining)
-            attempt++
-            await deps.sleepImpl(waitMs, signal)
-            continue
-          }
+        if (outcome.kind === 'retry') {
+          attempt++
+          await deps.sleepImpl(outcome.waitMs, signal)
+          continue
         }
 
-        if (response.status === 204) {
+        if (outcome.kind === 'no-content') {
           return undefined as T
         }
 
-        const text = await response.text()
         let parsed: unknown = null
         try {
-          parsed = text ? JSON.parse(text) : null
+          parsed = outcome.text ? JSON.parse(outcome.text) : null
         } catch {
           parsed = null
         }
 
-        if (!response.ok) {
+        if (!outcome.ok) {
           const errPayload = (parsed || {}) as ApiErrorPayload
-          const fallbackMsg = isColdStartStatus(response.status)
+          const fallbackMsg = isColdStartStatus(outcome.status)
             ? 'Backend server is still waking up from sleep. Click Retry Connection in a few seconds.'
-            : `Request failed with status ${response.status}`
+            : `Request failed with status ${outcome.status}`
           throw new ApiError(
-            response.status,
+            outcome.status,
             errPayload.message || fallbackMsg,
             errPayload.fieldErrors || {},
           )

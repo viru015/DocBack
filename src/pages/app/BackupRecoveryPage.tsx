@@ -51,6 +51,7 @@ export function BackupRecoveryPage() {
     backups,
     createSimulatedBackup,
     simulateDownloadBackup,
+    deleteBackup,
     validateBackupArchive,
     restoreBackupArchive,
     restoreBackupFromZipFile,
@@ -64,6 +65,7 @@ export function BackupRecoveryPage() {
   const [downloadTarget, setDownloadTarget] = useState<BackupRecord | null>(null)
   const [validateTarget, setValidateTarget] = useState<BackupRecord | null>(null)
   const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<BackupRecord | null>(null)
 
   const [zipRestoreOpen, setZipRestoreOpen] = useState(false)
   const [selectedZipFile, setSelectedZipFile] = useState<File | null>(null)
@@ -298,6 +300,7 @@ export function BackupRecoveryPage() {
                   setRestoreError(null)
                   setRestoreTarget(b)
                 }}
+                onDelete={(b) => setDeleteTarget(b)}
               />
             ))}
           </div>
@@ -361,6 +364,25 @@ export function BackupRecoveryPage() {
         confirmLabel={isApiMode ? 'Download ZIP' : 'Simulate Download'}
         onConfirm={() => {
           if (downloadTarget) void simulateDownloadBackup(downloadTarget)
+        }}
+      />
+
+      {/* Delete Backup Confirmation */}
+      <ConfirmationDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => !o && setDeleteTarget(null)}
+        title="Delete backup snapshot?"
+        description={
+          isApiMode
+            ? `Permanently delete backup archive "${deleteTarget?.name}" from private storage and backup history? Your current documents remain untouched.`
+            : `Remove simulated backup "${deleteTarget?.name}" from demo history?`
+        }
+        confirmLabel="Delete Backup"
+        variant="destructive"
+        onConfirm={() => {
+          if (deleteTarget) {
+            void deleteBackup(deleteTarget).catch(ignoreAlreadyReportedActionError)
+          }
         }}
       />
 

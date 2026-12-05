@@ -143,6 +143,7 @@ export interface AppStateContextValue {
   // Backup Actions (API or Simulated)
   createSimulatedBackup: (customName?: string) => Promise<BackupRecord>
   simulateDownloadBackup: (backup: BackupRecord) => Promise<void>
+  deleteBackup: (backup: BackupRecord) => Promise<void>
   simulateRestoreBackup: (backup: BackupRecord) => Promise<void>
   validateBackupArchive: (backup: BackupRecord) => Promise<number>
   restoreBackupArchive: (

@@ -17,6 +17,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,12 +27,15 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -39,7 +44,8 @@ import org.springframework.stereotype.Service;
 /**
  * Builds and validates DocBack ZIP backup archives using bounded streaming I/O.
  * Enforces path traversal protection, compressed and uncompressed ZIP-bomb limits,
- * manifest integrity, backward compatibility with v1.0 manifests, and user ownership.
+ * manifest and SHA-256 checksum integrity, backward compatibility with v1.0 manifests,
+ * and user ownership.
  */
 @Service
 public class BackupArchiveService {
@@ -52,6 +58,7 @@ public class BackupArchiveService {
     public static final long MAX_ENTRY_BYTES = 10L * 1024 * 1024; // 10 MB per document entry
     public static final long MAX_TOTAL_UNCOMPRESSED_BYTES = 62_914_560L; // 60 MB extracted archive limit
 
+    private static final Pattern SHA256_HEX_PATTERN = Pattern.compile("^[a-fA-F0-9]{64}$");
     private static final Set<String> ALLOWED_COLORS =
             Set.of("blue", "teal", "indigo", "amber", "slate");
 
@@ -159,6 +166,34 @@ public class BackupArchiveService {
             String safeName = sanitizeEntryFileName(doc.getFileName());
             String archiveEntryPath = "files/" + doc.getId() + "_" + safeName;
 
+            String computedChecksum = null;
+            if (streamLookup != null) {
+                MessageDigest digest = newSha256();
+                zos.putNextEntry(new ZipEntry(archiveEntryPath));
+                DigestingZipEntryOutputStream digestOut = new DigestingZipEntryOutputStream(zos, digest);
+                streamLookup.writePayload(doc, digestOut);
+                zos.closeEntry();
+                computedChecksum = HexFormat.of().formatHex(digest.digest());
+            } else if (inMemoryLookup != null) {
+                byte[] payload = inMemoryLookup.apply(doc);
+                if (payload != null) {
+                    zos.putNextEntry(new ZipEntry(archiveEntryPath));
+                    zos.write(payload);
+                    zos.closeEntry();
+                    computedChecksum = HexFormat.of().formatHex(newSha256().digest(payload));
+                }
+            }
+
+            String recordedChecksum = doc.getChecksumSha256();
+            if (computedChecksum != null
+                    && recordedChecksum != null
+                    && !recordedChecksum.isBlank()
+                    && !computedChecksum.equalsIgnoreCase(recordedChecksum.trim())) {
+                throw new BadRequestException(
+                        "Stored file content does not match expected checksum for document: " + doc.getTitle());
+            }
+            String effectiveChecksum = computedChecksum != null ? computedChecksum : recordedChecksum;
+
             List<String> docTags = documentTagIds != null
                     ? documentTagIds.getOrDefault(doc.getId(), List.of()).stream().map(UUID::toString).toList()
                     : List.of();
@@ -176,24 +211,11 @@ public class BackupArchiveService {
             docMeta.put("expiryDate", doc.getExpiryDate() != null ? doc.getExpiryDate().toString() : null);
             docMeta.put("description", doc.getDescription());
             docMeta.put("pageCount", doc.getPageCount());
-            docMeta.put("checksumSha256", doc.getChecksumSha256());
+            docMeta.put("checksumSha256", effectiveChecksum);
             docMeta.put("tagIds", docTags);
             docMeta.put("uploadedAt", doc.getUploadedAt().toString());
             docMeta.put("archiveEntryPath", archiveEntryPath);
             manifestDocs.add(docMeta);
-
-            if (streamLookup != null) {
-                zos.putNextEntry(new ZipEntry(archiveEntryPath));
-                streamLookup.writePayload(doc, zos);
-                zos.closeEntry();
-            } else if (inMemoryLookup != null) {
-                byte[] payload = inMemoryLookup.apply(doc);
-                if (payload != null) {
-                    zos.putNextEntry(new ZipEntry(archiveEntryPath));
-                    zos.write(payload);
-                    zos.closeEntry();
-                }
-            }
         }
 
         List<Map<String, Object>> manifestFolders = folders.stream().map(f -> {
@@ -358,6 +380,7 @@ public class BackupArchiveService {
 
         byte[] manifestBytes = null;
         Map<String, Path> extractedFiles = new HashMap<>();
+        Map<String, String> extractedChecksums = new HashMap<>();
         Set<String> seenEntries = new HashSet<>();
         AtomicLong totalUncompressed = new AtomicLong(0L);
         int entryCount = 0;
@@ -384,16 +407,17 @@ public class BackupArchiveService {
                     if (!target.startsWith(extractDir.normalize())) {
                         throw new BadRequestException("Invalid extraction path resolved.");
                     }
-                    long written = writeBoundedEntryToFile(
+                    ExtractedEntryResult written = writeBoundedEntryToFile(
                             zis,
                             target,
                             MAX_ENTRY_BYTES,
                             totalUncompressed,
                             maxUncompressedBytes);
-                    if (written <= 0) {
+                    if (written.bytesWritten() <= 0) {
                         throw new BadRequestException("Backup archive contains empty file payload: " + entryName);
                     }
                     extractedFiles.put(entryName, target);
+                    extractedChecksums.put(entryName, written.sha256Hex());
                 } else {
                     throw new BadRequestException("Unexpected archive entry outside manifest/files: " + entryName);
                 }
@@ -433,7 +457,7 @@ public class BackupArchiveService {
         List<ArchivedCategory> categories = parseCategories(root.get("categories"));
         List<ArchivedFolder> folders = parseFolders(root.get("folders"));
         List<ArchivedTag> tags = parseTags(root.get("tags"));
-        List<ArchivedDocument> documents = parseDocuments(root.get("documents"), extractedFiles);
+        List<ArchivedDocument> documents = parseDocuments(root.get("documents"), extractedFiles, extractedChecksums);
 
         Set<String> referencedEntries = new HashSet<>();
         for (ArchivedDocument doc : documents) {
@@ -535,7 +559,10 @@ public class BackupArchiveService {
         return list;
     }
 
-    private List<ArchivedDocument> parseDocuments(JsonNode node, Map<String, Path> extractedFiles) {
+    private List<ArchivedDocument> parseDocuments(
+            JsonNode node,
+            Map<String, Path> extractedFiles,
+            Map<String, String> extractedChecksums) {
         if (node == null || node.isNull()) {
             return List.of();
         }
@@ -581,6 +608,18 @@ public class BackupArchiveService {
                 throw new BadRequestException("Backup archive is missing file payload for document: " + title);
             }
 
+            String rawChecksum = item.path("checksumSha256").asText("").trim();
+            if (rawChecksum.isEmpty() || !SHA256_HEX_PATTERN.matcher(rawChecksum).matches()) {
+                throw new BadRequestException(
+                        "Backup archive manifest is missing a valid SHA-256 checksum for document: " + title);
+            }
+            String expectedChecksum = rawChecksum.toLowerCase(Locale.ROOT);
+            String actualChecksum = extractedChecksums.get(entryPath);
+            if (actualChecksum == null || !actualChecksum.equals(expectedChecksum)) {
+                throw new BadRequestException(
+                        "Backup archive integrity check failed: checksum mismatch for document \"" + title + "\".");
+            }
+
             list.add(new ArchivedDocument(
                     id,
                     title,
@@ -594,7 +633,8 @@ public class BackupArchiveService {
                     pageCount,
                     uploadedAt,
                     tagIds,
-                    entryPath));
+                    entryPath,
+                    expectedChecksum));
         }
         return list;
     }
@@ -644,12 +684,13 @@ public class BackupArchiveService {
         return out.toByteArray();
     }
 
-    private long writeBoundedEntryToFile(
+    private ExtractedEntryResult writeBoundedEntryToFile(
             InputStream is,
             Path targetFile,
             long maxEntryBytes,
             AtomicLong totalUncompressed,
             long maxUncompressedBytes) throws IOException {
+        MessageDigest digest = newSha256();
         byte[] buffer = new byte[8192];
         long entryBytes = 0L;
         try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(targetFile))) {
@@ -663,10 +704,19 @@ public class BackupArchiveService {
                 if (cumulative > maxUncompressedBytes) {
                     throw new BadRequestException("Backup archive total uncompressed size exceeds safe limit (ZIP bomb protection).");
                 }
+                digest.update(buffer, 0, read);
                 out.write(buffer, 0, read);
             }
         }
-        return entryBytes;
+        return new ExtractedEntryResult(entryBytes, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    private MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", ex);
+        }
     }
 
     private UUID parseRequiredUuid(JsonNode parent, String field, String context) {
@@ -836,7 +886,38 @@ public class BackupArchiveService {
             Integer pageCount,
             OffsetDateTime uploadedAt,
             List<UUID> tagIds,
-            String archiveEntryPath) {
+            String archiveEntryPath,
+            String checksumSha256) {
+    }
+
+    private record ExtractedEntryResult(long bytesWritten, String sha256Hex) {
+    }
+
+    private static final class DigestingZipEntryOutputStream extends OutputStream {
+        private final OutputStream delegate;
+        private final MessageDigest digest;
+
+        private DigestingZipEntryOutputStream(OutputStream delegate, MessageDigest digest) {
+            this.delegate = delegate;
+            this.digest = digest;
+        }
+
+        @Override
+        public void write(int b) throws IOException {
+            digest.update((byte) b);
+            delegate.write(b);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+            digest.update(b, off, len);
+            delegate.write(b, off, len);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            delegate.flush();
+        }
     }
 
     public record StreamedBackupArchive(

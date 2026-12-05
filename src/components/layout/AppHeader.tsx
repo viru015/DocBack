@@ -33,6 +33,7 @@ export function AppHeader({ onOpenMobileMenu, onRequestLogout }: AppHeaderProps)
   const navigate = useNavigate()
   const location = useLocation()
   const {
+    dataMode,
     profile,
     notifications,
     markAllNotificationsRead,
@@ -40,6 +41,7 @@ export function AppHeader({ onOpenMobileMenu, onRequestLogout }: AppHeaderProps)
     setGlobalSearch,
     resetDemoWorkspace,
   } = useAppState()
+  const isApiMode = dataMode === 'api'
 
   const unreadCount = notifications.filter((n) => !n.read).length
 
@@ -71,7 +73,7 @@ export function AppHeader({ onOpenMobileMenu, onRequestLogout }: AppHeaderProps)
           <Menu className="h-5 w-5" />
         </Button>
 
-        <form onSubmit={handleSearchSubmit} className="w-full max-w-md min-w-[140px]">
+        <form onSubmit={handleSearchSubmit} className="w-full max-w-md min-w-0">
           <SearchBar
             value={globalSearch}
             onChange={handleGlobalSearchChange}
@@ -204,7 +206,7 @@ export function AppHeader({ onOpenMobileMenu, onRequestLogout }: AppHeaderProps)
             </DropdownMenuItem>
             <DropdownMenuItem onClick={resetDemoWorkspace}>
               <RotateCcw className="h-4 w-4" />
-              Reset demo data
+              {isApiMode ? 'Refresh workspace' : 'Reset demo data'}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem

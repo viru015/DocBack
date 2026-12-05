@@ -184,3 +184,141 @@ test('apiRequest invokes fetch with globalThis receiver (no browser Illegal invo
   const health = await client.wakeBackendHealth()
   assert.equal(health.status, 'UP')
 })
+
+test('apiRequest attaches X-Request-Id, fails closed on timeout for mutations without retrying, and calls DELETE /api/backups/:id', async () => {
+  const seenRequestIds: string[] = []
+  let deleteCalls = 0
+
+  const timeoutClient = createApiClient({
+    getApiBaseUrl: () => 'https://api.example.com',
+    nowMs: () => 0,
+    defaultTimeoutMs: 15,
+    sleepImpl: async () => {
+      throw new Error('Must not retry POST on timeout')
+    },
+    fetchImpl: (async (_url, init) => {
+      const headers = new Headers(init?.headers)
+      seenRequestIds.push(headers.get('X-Request-Id') || '')
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'))
+        })
+      })
+    }) as typeof fetch,
+  })
+
+  await assert.rejects(
+    () => timeoutClient.apiRequest('/api/backups', { method: 'POST', body: { name: 'Slow' } }),
+    (err: unknown) => err instanceof ApiError && err.status === 504 && /timed out/i.test(err.message),
+  )
+  assert.equal(seenRequestIds.length, 1)
+  assert.match(seenRequestIds[0], /^[A-Za-z0-9._-]{6,64}$/)
+
+  const okClient = createApiClient({
+    getApiBaseUrl: () => 'https://api.example.com',
+    nowMs: () => 0,
+    sleepImpl: async () => {},
+    fetchImpl: (async (url, init) => {
+      assert.equal(String(url), 'https://api.example.com/api/backups/bkp-123')
+      assert.equal(init?.method, 'DELETE')
+      const headers = new Headers(init?.headers)
+      assert.equal(headers.get('Authorization'), 'Bearer jwt-token')
+      deleteCalls++
+      return new Response(null, { status: 204 })
+    }) as typeof fetch,
+  })
+
+  const { createDocbackApi } = await import('./docbackApi.ts')
+  const api = createDocbackApi(okClient.apiRequest)
+  await api.deleteBackup('jwt-token', 'bkp-123')
+  assert.equal(deleteCalls, 1)
+})
+
+test('apiRequest retries transient GET timeouts once and returns parsed JSON on recovery', async () => {
+  let getAttempts = 0
+  const retryGetClient = createApiClient({
+    getApiBaseUrl: () => 'https://api.example.com',
+    nowMs: () => 0,
+    defaultTimeoutMs: 15,
+    sleepImpl: async () => {},
+    fetchImpl: (async (_url, init) => {
+      getAttempts++
+      if (getAttempts === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'))
+          })
+        })
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as typeof fetch,
+  })
+
+  const data = await retryGetClient.apiRequest<{ ok: boolean }>('/api/documents', {
+    method: 'GET',
+  })
+  assert.equal(data.ok, true)
+  assert.equal(getAttempts, 2)
+})
+
+test('backup endpoints use 120s timeout while normal mutations retain 25s default, and body-read stalls fail as 504 without retrying', async () => {
+  const { DEFAULT_BACKUP_OPERATION_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS } = await import('./apiClient.ts')
+  const { createDocbackApi } = await import('./docbackApi.ts')
+
+  const recorded: Array<{ path: string; method?: string; timeoutMs?: number }> = []
+  const capturingRequest = (async <T>(
+    path: string,
+    opts?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; timeoutMs?: number },
+  ) => {
+    recorded.push({ path, method: opts?.method, timeoutMs: opts?.timeoutMs })
+    return {} as T
+  }) as typeof import('./apiClient.ts').apiRequest
+
+  const api = createDocbackApi(capturingRequest)
+  await api.createBackup('jwt', 'Exam Snapshot')
+  await api.validateBackupRestore('jwt', 'bkp-1')
+  await api.restoreBackup('jwt', 'bkp-1', 'SKIP')
+  await api.createFolder('jwt', { name: 'Term 1' })
+
+  assert.equal(DEFAULT_REQUEST_TIMEOUT_MS, 25_000)
+  assert.equal(DEFAULT_BACKUP_OPERATION_TIMEOUT_MS, 120_000)
+  assert.deepEqual(recorded, [
+    { path: '/api/backups', method: 'POST', timeoutMs: 120_000 },
+    { path: '/api/backups/bkp-1/validate-restore', method: 'POST', timeoutMs: 120_000 },
+    { path: '/api/backups/bkp-1/restore', method: 'POST', timeoutMs: 120_000 },
+    { path: '/api/folders', method: 'POST', timeoutMs: undefined },
+  ])
+
+  let bodyTimeoutCalls = 0
+  const bodyStallClient = createApiClient({
+    getApiBaseUrl: () => 'https://api.example.com',
+    nowMs: () => 0,
+    defaultTimeoutMs: 20,
+    sleepImpl: async () => {
+      throw new Error('Must never retry timed-out POST body read')
+    },
+    fetchImpl: (async (_url, init) => {
+      bodyTimeoutCalls++
+      // Headers arrive immediately, but body consumption hangs until signal aborts
+      return {
+        ok: true,
+        status: 201,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('Body read timed out.', 'AbortError'))
+            })
+          }),
+      } as unknown as Response
+    }) as typeof fetch,
+  })
+
+  await assert.rejects(
+    () => bodyStallClient.apiRequest('/api/backups', { method: 'POST', body: { name: 'Slow Body' } }),
+    (err: unknown) => err instanceof ApiError && err.status === 504 && /timed out/i.test(err.message),
+  )
+  assert.equal(bodyTimeoutCalls, 1)
+})

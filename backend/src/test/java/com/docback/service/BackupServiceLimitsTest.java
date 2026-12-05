@@ -50,6 +50,7 @@ class BackupServiceLimitsTest {
         // Set tight 100-byte limit to prove createBackup checks archive size before Storage upload
         props.getUpload().setMaxBackupArchiveBytes(100L);
 
+        StorageQuotaService quotaService = mock(StorageQuotaService.class);
         PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any(TransactionDefinition.class))).thenReturn(new SimpleTransactionStatus());
 
@@ -60,10 +61,10 @@ class BackupServiceLimitsTest {
                 catRepo,
                 tagRepo,
                 docTagRepo,
-                profileRepo,
                 new FileValidationService(props),
                 new StructuralFileScanService(),
                 storageService,
+                quotaService,
                 new BackupArchiveService(new ObjectMapper()),
                 activityLogService,
                 props,
