@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { appEnv } from '@/config/env'
+import { appEnv, getEnvConfigMismatchWarning } from '@/config/env'
 import {
   AppStateContext,
   type AddDocumentInput,
@@ -352,12 +352,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         (error instanceof ApiError && error.status === 401) ||
         error instanceof SessionExpiredError
       ) {
+        const envMismatch = getEnvConfigMismatchWarning(appEnv)
         supabaseAuthClient.clearSession()
         setIsAuthenticated(false)
         clearApiState()
         pushToast({
-          title: 'Session expired',
-          description: 'Please sign in again to continue.',
+          title: envMismatch ? 'Environment configuration mismatch' : 'Session expired',
+          description: envMismatch || 'Please sign in again to continue.',
           variant: 'destructive',
         })
         return
@@ -398,7 +399,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         return await operation(token)
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
-          const refreshed = await supabaseAuthClient.refreshSession()
+          const refreshed = await supabaseAuthClient.refreshSession(token)
           return await operation(refreshed.accessToken)
         }
         throw err

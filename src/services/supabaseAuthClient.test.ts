@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { getEnvConfigMismatchWarning } from '../config/env.ts'
 import {
   SESSION_KEY,
   SessionExpiredError,
@@ -111,4 +112,153 @@ test('refreshSession clears persisted session on invalid or expired refresh toke
   await assert.rejects(() => client.ensureFreshSession(), SessionExpiredError)
   assert.equal(storage.getItem(SESSION_KEY), null)
   assert.equal(client.hasValidOrRefreshableSession(), false)
+})
+
+test('signUp and auth requests invoke fetch with globalThis receiver (no Illegal invocation)', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  const calls: string[] = []
+
+  // Simulates browser Window.fetch WebIDL receiver check
+  const strictWindowFetch = (async function (
+    this: unknown,
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) {
+    if (this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+    }
+    const url = String(input)
+    calls.push(url)
+    assert.equal(init?.method, 'POST')
+
+    if (url.includes('/auth/v1/signup')) {
+      const payload = JSON.parse(String(init?.body))
+      assert.equal(payload.email, 'newstudent@university.edu')
+      assert.equal(payload.data?.full_name, 'Aarav Mehta')
+      return new Response(
+        JSON.stringify({
+          user: { id: '22222222-2222-2222-2222-222222222222', email: 'newstudent@university.edu' },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+
+    return new Response(
+      JSON.stringify({
+        access_token: 'login-jwt',
+        refresh_token: 'login-rt',
+        expires_in: 3600,
+        user: { id: '22222222-2222-2222-2222-222222222222', email: 'newstudent@university.edu' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }) as typeof fetch
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: strictWindowFetch,
+  })
+
+  const signupSession = await client.signUp('Aarav Mehta', 'newstudent@university.edu', 'Password!123')
+  assert.equal(signupSession, null)
+  assert.equal(
+    calls[0],
+    'https://proj.supabase.co/auth/v1/signup?redirect_to=http%3A%2F%2Flocalhost%3A5173%2Flogin',
+  )
+
+  const loginSession = await client.signInWithPassword('newstudent@university.edu', 'Password!123')
+  assert.equal(loginSession.accessToken, 'login-jwt')
+  assert.equal(calls[1], 'https://proj.supabase.co/auth/v1/token?grant_type=password')
+})
+
+test('getStoredSession purges tokens issued by a different Supabase authOrigin', () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'local-jwt',
+      refreshToken: 'local-rt',
+      expiresAt: Math.floor(now / 1000) + 3600,
+      authOrigin: 'http://127.0.0.1:54321',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({
+      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseAnonKey: 'hosted-anon',
+    }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => 'http://localhost:5173',
+    fetchImpl: globalThis.fetch,
+  })
+
+  assert.equal(client.getStoredSession(), null)
+  assert.equal(storage.getItem(SESSION_KEY), null)
+})
+
+test('refreshSession(failedAccessToken) skips redundant rotation if token was already refreshed', async () => {
+  const storage = createMemoryStorage()
+  const now = 1_700_000_000_000
+  let refreshNetworkCalls = 0
+
+  storage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      accessToken: 'fresh-rotated-jwt',
+      refreshToken: 'rt-new',
+      expiresAt: Math.floor(now / 1000) + 3600,
+      authOrigin: 'https://proj.supabase.co',
+      user: { id: '11111111-1111-1111-1111-111111111111', email: 'student@example.edu' },
+    }),
+  )
+
+  const client = createSupabaseAuthClient({
+    getConfig: () => ({ supabaseUrl: 'https://proj.supabase.co', supabaseAnonKey: 'anon-key' }),
+    getStorage: () => storage,
+    nowMs: () => now,
+    getOrigin: () => null,
+    fetchImpl: (async () => {
+      refreshNetworkCalls++
+      throw new Error('Should not perform duplicate refresh rotation')
+    }) as typeof fetch,
+  })
+
+  const session = await client.refreshSession('stale-previous-jwt')
+  assert.equal(session.accessToken, 'fresh-rotated-jwt')
+  assert.equal(refreshNetworkCalls, 0)
+})
+
+test('getEnvConfigMismatchWarning flags remote backend paired with local Supabase', () => {
+  const mismatch = getEnvConfigMismatchWarning({
+    dataMode: 'api',
+    apiBaseUrl: 'https://docback-backend.onrender.com',
+    supabaseUrl: 'http://127.0.0.1:54321',
+    supabaseAnonKey: 'anon',
+  })
+  assert.notEqual(mismatch, null)
+
+  const validHosted = getEnvConfigMismatchWarning({
+    dataMode: 'api',
+    apiBaseUrl: 'https://docback-backend.onrender.com',
+    supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+    supabaseAnonKey: 'anon',
+  })
+  assert.equal(validHosted, null)
+
+  const validLocal = getEnvConfigMismatchWarning({
+    dataMode: 'api',
+    apiBaseUrl: 'http://localhost:8080',
+    supabaseUrl: 'http://127.0.0.1:54321',
+    supabaseAnonKey: 'anon',
+  })
+  assert.equal(validLocal, null)
 })

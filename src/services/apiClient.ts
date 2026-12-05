@@ -72,6 +72,8 @@ function isTransientNetworkError(err: unknown): boolean {
 export function createApiClient(deps: ApiClientDeps) {
   const listeners = new Set<(waking: boolean) => void>()
   let wakingCount = 0
+  // Preserve global receiver binding so native Window.fetch never throws "Illegal invocation".
+  const invokeFetch: typeof fetch = (input, init) => deps.fetchImpl.call(globalThis, input, init)
 
   function setWakingDelta(delta: number) {
     const prev = wakingCount > 0
@@ -120,7 +122,7 @@ export function createApiClient(deps: ApiClientDeps) {
       while (true) {
         let response: Response
         try {
-          response = await deps.fetchImpl(url, {
+          response = await invokeFetch(url, {
             method,
             headers,
             body: resolvedBody,
@@ -211,7 +213,7 @@ export function createApiClient(deps: ApiClientDeps) {
 
 const defaultClient = createApiClient({
   getApiBaseUrl: () => appEnv.apiBaseUrl,
-  fetchImpl: fetch,
+  fetchImpl: (input, init) => globalThis.fetch(input, init),
   sleepImpl: defaultSleep,
   nowMs: () => Date.now(),
 })

@@ -7,6 +7,7 @@ export interface SupabaseAuthSession {
   accessToken: string
   refreshToken: string
   expiresAt: number
+  authOrigin?: string
   user: {
     id: string
     email: string
@@ -61,6 +62,7 @@ function buildSessionFromAuthPayload(
   fallbackUser: { id: string; email: string },
   fallbackRefreshToken: string,
   nowMs: number,
+  authOrigin?: string,
 ): SupabaseAuthSession {
   if (!data.access_token) {
     throw new SessionExpiredError('Supabase Auth did not return an access token.')
@@ -74,6 +76,7 @@ function buildSessionFromAuthPayload(
     accessToken: data.access_token,
     refreshToken: data.refresh_token || fallbackRefreshToken,
     expiresAt,
+    ...(authOrigin ? { authOrigin } : {}),
     user: {
       id: data.user?.id || fallbackUser.id,
       email: data.user?.email || fallbackUser.email,
@@ -83,6 +86,9 @@ function buildSessionFromAuthPayload(
 
 export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
   let inFlightRefresh: Promise<SupabaseAuthSession> | null = null
+
+  // Native browser Window.fetch throws "Illegal invocation" when invoked as a property of `deps`.
+  const invokeFetch: typeof fetch = (input, init) => deps.fetchImpl.call(globalThis, input, init)
 
   function ensureAuthConfigured(): { supabaseUrl: string; supabaseAnonKey: string } {
     const { supabaseUrl, supabaseAnonKey } = deps.getConfig()
@@ -97,6 +103,10 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     }
   }
 
+  function currentAuthOrigin(): string {
+    return (deps.getConfig().supabaseUrl || '').replace(/\/+$/, '')
+  }
+
   function getStoredSession(): SupabaseAuthSession | null {
     const storage = deps.getStorage()
     if (!storage) return null
@@ -105,6 +115,11 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       if (!raw) return null
       const parsed = JSON.parse(raw) as Partial<SupabaseAuthSession>
       if (!parsed.accessToken || typeof parsed.expiresAt !== 'number' || !parsed.user?.id) {
+        storage.removeItem(SESSION_KEY)
+        return null
+      }
+      const activeOrigin = currentAuthOrigin()
+      if (parsed.authOrigin && activeOrigin && parsed.authOrigin !== activeOrigin) {
         storage.removeItem(SESSION_KEY)
         return null
       }
@@ -117,6 +132,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken || '',
         expiresAt: parsed.expiresAt,
+        ...(parsed.authOrigin ? { authOrigin: parsed.authOrigin } : {}),
         user: {
           id: parsed.user.id,
           email: parsed.user.email || '',
@@ -154,7 +170,16 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     return session.expiresAt * 1000 > deps.nowMs() || Boolean(session.refreshToken)
   }
 
-  async function refreshSession(): Promise<SupabaseAuthSession> {
+  async function refreshSession(failedAccessToken?: string): Promise<SupabaseAuthSession> {
+    const existing = getStoredSession()
+    if (
+      failedAccessToken &&
+      existing &&
+      existing.accessToken !== failedAccessToken &&
+      existing.expiresAt * 1000 - deps.nowMs() > REFRESH_LEEWAY_MS
+    ) {
+      return existing
+    }
     if (inFlightRefresh) {
       return inFlightRefresh
     }
@@ -169,7 +194,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
       let res: Response
       try {
-        res = await deps.fetchImpl(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
           method: 'POST',
           headers: {
             apikey: supabaseAnonKey,
@@ -213,6 +238,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         current.user,
         current.refreshToken,
         deps.nowMs(),
+        supabaseUrl,
       )
       saveSession(rotated)
       return rotated
@@ -238,7 +264,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
 
   async function signInWithPassword(email: string, password: string): Promise<SupabaseAuthSession> {
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
-    const res = await deps.fetchImpl(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
+    const res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
       method: 'POST',
       headers: {
         apikey: supabaseAnonKey,
@@ -255,6 +281,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       { id: data.user?.id || '', email: data.user?.email || email },
       '',
       deps.nowMs(),
+      supabaseUrl,
     )
     saveSession(session)
     return session
@@ -268,7 +295,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
     const origin = deps.getOrigin()
     const redirectParam = origin ? `?redirect_to=${encodeURIComponent(`${origin}/login`)}` : ''
-    const res = await deps.fetchImpl(`${supabaseUrl}/auth/v1/signup${redirectParam}`, {
+    const res = await invokeFetch(`${supabaseUrl}/auth/v1/signup${redirectParam}`, {
       method: 'POST',
       headers: {
         apikey: supabaseAnonKey,
@@ -292,6 +319,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       { id: data.user?.id || '', email: data.user?.email || email },
       '',
       deps.nowMs(),
+      supabaseUrl,
     )
     saveSession(session)
     return session
@@ -301,7 +329,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
     const origin = deps.getOrigin()
     const redirectParam = origin ? `?redirect_to=${encodeURIComponent(`${origin}/login`)}` : ''
-    const res = await deps.fetchImpl(`${supabaseUrl}/auth/v1/recover${redirectParam}`, {
+    const res = await invokeFetch(`${supabaseUrl}/auth/v1/recover${redirectParam}`, {
       method: 'POST',
       headers: {
         apikey: supabaseAnonKey,
@@ -319,7 +347,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     const { supabaseUrl, supabaseAnonKey } = deps.getConfig()
     if (supabaseUrl && supabaseAnonKey && accessToken) {
       try {
-        await deps.fetchImpl(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/logout`, {
+        await invokeFetch(`${supabaseUrl.replace(/\/+$/, '')}/auth/v1/logout`, {
           method: 'POST',
           headers: {
             apikey: supabaseAnonKey,
@@ -353,7 +381,7 @@ export const supabaseAuthClient = createSupabaseAuthClient({
     supabaseAnonKey: appEnv.supabaseAnonKey,
   }),
   getStorage: resolveBrowserStorage,
-  fetchImpl: fetch,
+  fetchImpl: (input, init) => globalThis.fetch(input, init),
   nowMs: () => Date.now(),
   getOrigin: resolveBrowserOrigin,
 })

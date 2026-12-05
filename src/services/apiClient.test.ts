@@ -161,3 +161,26 @@ test('mutating POST, PUT, PATCH, DELETE, and multipart upload requests never aut
   )
   assert.equal(calls, 1)
 })
+
+test('apiRequest invokes fetch with globalThis receiver (no browser Illegal invocation)', async () => {
+  const strictWindowFetch = (async function (this: unknown, input: RequestInfo | URL) {
+    if (this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
+    }
+    assert.equal(String(input), 'https://api.example.com/api/health')
+    return new Response(JSON.stringify({ status: 'UP' }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+
+  const client = createApiClient({
+    getApiBaseUrl: () => 'https://api.example.com',
+    nowMs: () => 0,
+    sleepImpl: async () => {},
+    fetchImpl: strictWindowFetch,
+  })
+
+  const health = await client.wakeBackendHealth()
+  assert.equal(health.status, 'UP')
+})
