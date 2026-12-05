@@ -39,9 +39,9 @@ export function OAuthCallbackPage() {
     }
 
     void completeGoogleOAuthApi(currentUrl)
-      .then(() => {
+      .then((targetRoute) => {
         if (!active) return
-        navigate('/dashboard', { replace: true })
+        navigate(targetRoute, { replace: true })
       })
       .catch((err: unknown) => {
         if (!active) return
@@ -97,15 +97,26 @@ export function OAuthCallbackPage() {
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Button asChild className="w-full">
-              <Link to="/login">
-                <ArrowLeft className="h-4 w-4" />
-                Back to Sign In
-              </Link>
-            </Button>
-            <Button asChild variant="outline" className="w-full">
-              <Link to="/register">Create Account</Link>
-            </Button>
+            {isAuthenticated ? (
+              <Button asChild className="w-full">
+                <Link to="/settings">
+                  <ArrowLeft className="h-4 w-4" />
+                  Back to Settings
+                </Link>
+              </Button>
+            ) : (
+              <>
+                <Button asChild className="w-full">
+                  <Link to="/login">
+                    <ArrowLeft className="h-4 w-4" />
+                    Back to Sign In
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" className="w-full">
+                  <Link to="/register">Create Account</Link>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </AuthLayout>

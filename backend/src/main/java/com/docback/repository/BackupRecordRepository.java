@@ -27,4 +27,8 @@ public interface BackupRecordRepository extends JpaRepository<BackupRecord, UUID
     int markStaleProcessingBackupsFailed(
             @Param("cutoff") OffsetDateTime cutoff,
             @Param("errorMessage") String errorMessage);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM BackupRecord b WHERE b.userId = :userId")
+    int deleteAllByUserId(@Param("userId") UUID userId);
 }

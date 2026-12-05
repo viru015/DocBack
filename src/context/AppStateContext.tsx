@@ -31,6 +31,10 @@ import {
   subscribeWakingState,
   wakeBackendHealth,
 } from '@/services/apiClient'
+import {
+  ACCOUNT_DELETE_CONFIRMATION_TEXT,
+  createAccountDeletionController,
+} from '@/services/accountDeletionFlow'
 import { createAuthRequestRunner, StaleAuthOperationError } from '@/services/authRequestRunner'
 import {
   docbackApi,
@@ -44,7 +48,11 @@ import {
   type BackendTag,
 } from '@/services/docbackApi'
 import { storageService } from '@/services/storageService'
-import { SessionExpiredError, supabaseAuthClient } from '@/services/supabaseAuthClient'
+import {
+  SessionExpiredError,
+  supabaseAuthClient,
+  type AuthProviderKind,
+} from '@/services/supabaseAuthClient'
 import type {
   ActivityEntityType,
   ActivityLogItem,
@@ -226,10 +234,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       ? supabaseAuthClient.hasValidOrRefreshableSession()
       : storageService.getDemoAuthenticated(),
   )
+  const [authProvider, setAuthProvider] = useState<AuthProviderKind>(() =>
+    isApiMode ? supabaseAuthClient.getAuthProvider() : 'password',
+  )
+  const [hasRecentReauth, setHasRecentReauth] = useState<boolean>(() =>
+    isApiMode ? supabaseAuthClient.hasRecentReauthentication() : false,
+  )
+  const deletingAccountRef = useRef(false)
   const isAuthenticatedRef = useRef(isAuthenticated)
   useEffect(() => {
     isAuthenticatedRef.current = isAuthenticated
   }, [isAuthenticated])
+
+  const syncAuthMetadata = useCallback(() => {
+    if (!isApiMode) return
+    setAuthProvider(supabaseAuthClient.getAuthProvider())
+    setHasRecentReauth(supabaseAuthClient.hasRecentReauthentication())
+  }, [])
   const [isLoadingData, setIsLoadingData] = useState<boolean>(false)
   const [isWakingBackend, setIsWakingBackend] = useState<boolean>(false)
   const [dataError, setDataError] = useState<string | null>(null)
@@ -368,7 +389,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         error instanceof SessionExpiredError
       ) {
         const envMismatch = getEnvConfigMismatchWarning(appEnv)
-        supabaseAuthClient.clearSession()
+        supabaseAuthClient.clearLocalAuthState()
+        syncAuthMetadata()
         setIsAuthenticated(false)
         clearApiState()
         pushToast({
@@ -385,7 +407,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'destructive',
       })
     },
-    [clearApiState, pushToast],
+    [clearApiState, pushToast, syncAuthMetadata],
   )
 
   const runWithAuth = useCallback(
@@ -501,6 +523,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const loginApi = useCallback(
     async (email: string, password: string) => {
       await supabaseAuthClient.signInWithPassword(email, password)
+      syncAuthMetadata()
       setIsAuthenticated(true)
       pushToast({
         title: 'Signed in',
@@ -508,7 +531,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         variant: 'success',
       })
     },
-    [pushToast],
+    [pushToast, syncAuthMetadata],
   )
 
   const registerApi = useCallback(
@@ -526,6 +549,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         })
         return { requiresEmailConfirmation: true }
       }
+      syncAuthMetadata()
       setIsAuthenticated(true)
       pushToast({
         title: 'Account created',
@@ -534,7 +558,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       })
       return { requiresEmailConfirmation: false }
     },
-    [pushToast],
+    [pushToast, syncAuthMetadata],
   )
 
   const loginWithGoogleApi = useCallback(async () => {
@@ -545,27 +569,123 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const completeGoogleOAuthApi = useCallback(
-    async (callbackUrl: string) => {
+    async (callbackUrl: string): Promise<string> => {
       if (!isApiMode) {
         throw new Error('Google OAuth callback handling requires API mode.')
       }
       await supabaseAuthClient.completeOAuthCallback(callbackUrl)
+      const targetRoute = supabaseAuthClient.getPostOAuthRedirect(callbackUrl)
       const postOAuthGeneration = supabaseAuthClient.getSessionGeneration()
+      syncAuthMetadata()
       if (isAuthenticatedRef.current) {
         await refreshWorkspaceData()
         if (supabaseAuthClient.getSessionGeneration() !== postOAuthGeneration) {
-          return
+          return targetRoute
         }
       } else {
         setIsAuthenticated(true)
       }
-      pushToast({
-        title: 'Signed in with Google',
-        description: 'Connected cleanly to your DocBack account.',
-        variant: 'success',
-      })
+      pushToast(
+        targetRoute.startsWith('/settings')
+          ? {
+              title: 'Google identity verified',
+              description: 'Recent authentication confirmed. You can finish deleting your account.',
+              variant: 'success',
+            }
+          : {
+              title: 'Signed in with Google',
+              description: 'Connected cleanly to your DocBack account.',
+              variant: 'success',
+            },
+      )
+      return targetRoute
     },
-    [pushToast, refreshWorkspaceData],
+    [pushToast, refreshWorkspaceData, syncAuthMetadata],
+  )
+
+  const reauthenticateWithGoogle = useCallback(async () => {
+    if (!isApiMode) {
+      throw new Error('Google reauthentication requires API mode.')
+    }
+    await supabaseAuthClient.startGoogleReauthentication('/settings?reauth=delete-account')
+  }, [])
+
+  const deleteAccount = useCallback(
+    async (options?: { password?: string }) => {
+      if (deletingAccountRef.current) {
+        throw new Error('Account deletion is already in progress.')
+      }
+      deletingAccountRef.current = true
+      try {
+        if (!isApiMode) {
+          storageService.resetDemoData()
+          setDocuments(INITIAL_DOCUMENTS)
+          setFolders(INITIAL_FOLDERS)
+          setCategories(storageService.getCategories())
+          setTags(storageService.getTags())
+          setReminders(INITIAL_REMINDERS)
+          setBackups(INITIAL_BACKUPS)
+          setProfile(INITIAL_PROFILE)
+          setNotificationPrefs(INITIAL_NOTIFICATION_PREFS)
+          setNotifications(INITIAL_NOTIFICATIONS)
+          setActivityLogs(INITIAL_ACTIVITY_LOGS)
+          setIsAuthenticated(false)
+          pushToast({
+            title: 'Demo account deleted',
+            description: 'Local demo workspace cleared and signed out.',
+            variant: 'default',
+          })
+          return
+        }
+
+        let reauthCompleted = false
+        const controller = createAccountDeletionController({
+          getAuthProvider: () => supabaseAuthClient.getAuthProvider(),
+          hasRecentReauthentication: () => supabaseAuthClient.hasRecentReauthentication(),
+          reauthenticateWithPassword: async (pwd) => {
+            const res = await supabaseAuthClient.reauthenticateWithPassword(pwd)
+            reauthCompleted = true
+            return res
+          },
+          deleteProfileWithAuth: () => {
+            reauthCompleted = true
+            return runWithAuth((token) => docbackApi.deleteProfile(token))
+          },
+          clearLocalAuthState: () => supabaseAuthClient.clearLocalAuthState(),
+          onWorkspaceCleared: clearApiState,
+          onAuthenticatedChange: setIsAuthenticated,
+          onAuthMetadataChange: syncAuthMetadata,
+        })
+
+        try {
+          await controller.executeAccountDeletion({
+            confirmationText: ACCOUNT_DELETE_CONFIRMATION_TEXT,
+            password: options?.password,
+          })
+        } catch (error) {
+          if (error instanceof SessionExpiredError && error.superseded) {
+            throw new StaleAuthOperationError()
+          }
+          if (reauthCompleted || error instanceof SessionExpiredError || error instanceof ApiError) {
+            handleApiFailure(error, 'Account deletion failed')
+          }
+          syncAuthMetadata()
+          if (error instanceof ApiError && error.status === 403) {
+            setHasRecentReauth(false)
+          }
+          throw error
+        }
+
+        pushToast({
+          title: 'Account deleted',
+          description: 'Your DocBack account, stored files, and backups have been permanently deleted.',
+          variant: 'success',
+        })
+      } finally {
+        deletingAccountRef.current = false
+      }
+    },
+    [clearApiState, handleApiFailure, pushToast, runWithAuth, syncAuthMetadata],
   )
 
   const logoutDemo = useCallback(() => {
@@ -573,6 +693,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const session = supabaseAuthClient.getStoredSession()
       // signOut synchronously clears PKCE + sessionStorage and advances sessionGeneration before remote logout runs.
       void supabaseAuthClient.signOut(session?.accessToken)
+      syncAuthMetadata()
       setIsAuthenticated(false)
       clearApiState()
       pushToast({
@@ -588,7 +709,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       description: 'You have been logged out of the DocBack demo session.',
       variant: 'default',
     })
-  }, [clearApiState, pushToast])
+  }, [clearApiState, pushToast, syncAuthMetadata])
 
   const resolveCategoryId = useCallback(
     (categoryName: string): string | undefined => {
@@ -1896,6 +2017,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       loginWithGoogleApi,
       completeGoogleOAuthApi,
       logoutDemo,
+      authProvider,
+      hasRecentReauth,
+      reauthenticateWithGoogle,
+      deleteAccount,
       addDocument,
       updateDocument,
       renameDocument,
@@ -1954,6 +2079,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       loginWithGoogleApi,
       completeGoogleOAuthApi,
       logoutDemo,
+      authProvider,
+      hasRecentReauth,
+      reauthenticateWithGoogle,
+      deleteAccount,
       addDocument,
       updateDocument,
       renameDocument,

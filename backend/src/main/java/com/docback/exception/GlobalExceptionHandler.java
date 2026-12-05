@@ -56,6 +56,13 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_GATEWAY, ex.getMessage(), request, Map.of());
     }
 
+    @ExceptionHandler(AccountDeletionException.class)
+    public ResponseEntity<ApiErrorResponse> handleAccountDeletion(
+            AccountDeletionException ex, HttpServletRequest request) {
+        log.error("Account deletion step failed on {}: {}", request.getRequestURI(), ex.getMessage());
+        return build(ex.getStatus(), ex.getMessage(), request, Map.of());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiErrorResponse> handleValidation(
             MethodArgumentNotValidException ex, HttpServletRequest request) {

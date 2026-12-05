@@ -62,4 +62,8 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
             @Param("userId") UUID userId,
             @Param("sourceCategoryId") UUID sourceCategoryId,
             @Param("targetCategoryId") UUID targetCategoryId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM Document d WHERE d.userId = :userId")
+    int deleteAllByUserId(@Param("userId") UUID userId);
 }

@@ -3,14 +3,19 @@ import { appEnv } from '../config/env.ts'
 export const SESSION_KEY = 'docback_supabase_session_v1'
 export const PKCE_VERIFIER_KEY = 'docback_supabase_pkce_v1'
 export const OAUTH_CALLBACK_PATH = '/auth/callback'
+export const DEFAULT_REAUTH_WINDOW_MS = 5 * 60 * 1000
 const REFRESH_LEEWAY_MS = 60_000
 const PKCE_TTL_MS = 15 * 60 * 1000
+
+export type AuthProviderKind = 'password' | 'google'
 
 export interface SupabaseAuthSession {
   accessToken: string
   refreshToken: string
   expiresAt: number
   authOrigin?: string
+  authProvider?: AuthProviderKind
+  reauthenticatedAt?: number
   user: {
     id: string
     email: string
@@ -93,6 +98,76 @@ interface StoredPkceState {
   authOrigin: string
   redirectTo: string
   createdAt: number
+  purpose?: 'signin' | 'reauth'
+  expectedUserId?: string
+  returnTo?: string
+}
+
+function decodeJwtPayload(accessToken: string): Record<string, unknown> | null {
+  try {
+    const parts = accessToken.split('.')
+    if (parts.length !== 3 || !parts[1]) return null
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    const parsed: unknown = JSON.parse(atob(padded))
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+function detectInteractiveProviderFromAmr(amr: unknown): AuthProviderKind | null {
+  if (!Array.isArray(amr)) return null
+  let latestProvider: AuthProviderKind | null = null
+  let latestTimestamp = -1
+
+  for (const entry of amr) {
+    if (!entry || typeof entry !== 'object') continue
+    const method = (entry as { method?: unknown }).method
+    const candidate: AuthProviderKind | null =
+      method === 'oauth' ? 'google' : method === 'password' ? 'password' : null
+    if (!candidate) continue
+
+    const rawTimestamp = (entry as { timestamp?: unknown }).timestamp
+    const timestamp =
+      typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp) ? rawTimestamp : 0
+    if (timestamp >= latestTimestamp) {
+      latestTimestamp = timestamp
+      latestProvider = candidate
+    }
+  }
+  return latestProvider
+}
+
+function detectAuthProvider(
+  accessToken: string | undefined,
+  userPayload: { app_metadata?: { provider?: string; providers?: string[] } } | undefined,
+  fallback: AuthProviderKind,
+): AuthProviderKind {
+  // Prefer the active authentication method from JWT `amr` claims before account-level provider
+  // metadata so users with linked email+Google identities get the provider used in this session.
+  const claims = accessToken ? decodeJwtPayload(accessToken) : null
+  if (claims) {
+    const amrProvider = detectInteractiveProviderFromAmr(claims.amr)
+    if (amrProvider) {
+      return amrProvider
+    }
+  }
+
+  const metaProvider = userPayload?.app_metadata?.provider
+  if (metaProvider === 'google') return 'google'
+  if (metaProvider === 'email') return 'password'
+
+  if (claims) {
+    const appMeta = claims.app_metadata
+    if (appMeta && typeof appMeta === 'object') {
+      const provider = (appMeta as { provider?: unknown }).provider
+      if (provider === 'google') return 'google'
+      if (provider === 'email') return 'password'
+    }
+  }
+
+  return fallback
 }
 
 function buildSessionFromAuthPayload(
@@ -101,12 +176,18 @@ function buildSessionFromAuthPayload(
     refresh_token?: string
     expires_at?: number
     expires_in?: number
-    user?: { id?: string; email?: string }
+    user?: {
+      id?: string
+      email?: string
+      app_metadata?: { provider?: string; providers?: string[] }
+    }
   },
   fallbackUser: { id: string; email: string },
   fallbackRefreshToken: string,
   nowMs: number,
   authOrigin?: string,
+  fallbackProvider: AuthProviderKind = 'password',
+  reauthenticatedAt?: number,
 ): SupabaseAuthSession {
   if (!data.access_token) {
     throw new SessionExpiredError('Supabase Auth did not return an access token.')
@@ -116,11 +197,15 @@ function buildSessionFromAuthPayload(
       ? data.expires_at
       : Math.floor(nowMs / 1000) + (typeof data.expires_in === 'number' ? data.expires_in : 3600)
 
+  const authProvider = detectAuthProvider(data.access_token, data.user, fallbackProvider)
+
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token || fallbackRefreshToken,
     expiresAt,
     ...(authOrigin ? { authOrigin } : {}),
+    authProvider,
+    ...(typeof reauthenticatedAt === 'number' ? { reauthenticatedAt } : {}),
     user: {
       id: data.user?.id || fallbackUser.id,
       email: data.user?.email || fallbackUser.email,
@@ -133,6 +218,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
   let inFlightRefresh: Promise<SupabaseAuthSession> | null = null
   const inFlightOAuthExchanges = new Map<string, Promise<SupabaseAuthSession>>()
   const completedOAuthCodes = new Map<string, SupabaseAuthSession>()
+  const oauthReturnToByCode = new Map<string, string>()
 
   // Native browser Window.fetch throws "Illegal invocation" when invoked as a property of `deps`.
   const invokeFetch: typeof fetch = (input, init) => deps.fetchImpl.call(globalThis, input, init)
@@ -175,11 +261,20 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         storage.removeItem(SESSION_KEY)
         return null
       }
+      const resolvedProvider: AuthProviderKind | undefined =
+        parsed.authProvider === 'google' || parsed.authProvider === 'password'
+          ? parsed.authProvider
+          : detectAuthProvider(parsed.accessToken, undefined, 'password')
+
       return {
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken || '',
         expiresAt: parsed.expiresAt,
         ...(parsed.authOrigin ? { authOrigin: parsed.authOrigin } : {}),
+        authProvider: resolvedProvider,
+        ...(typeof parsed.reauthenticatedAt === 'number' && Number.isFinite(parsed.reauthenticatedAt)
+          ? { reauthenticatedAt: parsed.reauthenticatedAt }
+          : {}),
         user: {
           id: parsed.user.id,
           email: parsed.user.email || '',
@@ -209,6 +304,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     sessionGeneration++
     inFlightRefresh = null
     completedOAuthCodes.clear()
+    oauthReturnToByCode.clear()
     const storage = deps.getStorage()
     if (!storage) return
     try {
@@ -216,6 +312,26 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     } catch {
       // ignore
     }
+  }
+
+  function clearLocalAuthState(): void {
+    clearPkceState()
+    clearSession()
+  }
+
+  function getAuthProvider(): AuthProviderKind {
+    const session = getStoredSession()
+    if (!session) return 'password'
+    return session.authProvider ?? detectAuthProvider(session.accessToken, undefined, 'password')
+  }
+
+  function hasRecentReauthentication(maxAgeMs = DEFAULT_REAUTH_WINDOW_MS): boolean {
+    const session = getStoredSession()
+    if (!session || typeof session.reauthenticatedAt !== 'number') {
+      return false
+    }
+    const elapsed = deps.nowMs() - session.reauthenticatedAt
+    return elapsed >= 0 && elapsed <= maxAgeMs
   }
 
   function clearPkceState(): void {
@@ -248,6 +364,11 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         authOrigin: parsed.authOrigin,
         redirectTo: parsed.redirectTo || '',
         createdAt: parsed.createdAt,
+        ...(parsed.purpose === 'reauth' ? { purpose: 'reauth' as const } : { purpose: 'signin' as const }),
+        ...(typeof parsed.expectedUserId === 'string' && parsed.expectedUserId
+          ? { expectedUserId: parsed.expectedUserId }
+          : {}),
+        ...(typeof parsed.returnTo === 'string' && parsed.returnTo ? { returnTo: parsed.returnTo } : {}),
       }
     } catch {
       storage.removeItem(PKCE_VERIFIER_KEY)
@@ -356,6 +477,8 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
           current.refreshToken,
           deps.nowMs(),
           supabaseUrl,
+          current.authProvider ?? 'password',
+          current.reauthenticatedAt,
         )
         if (sessionGeneration !== targetGeneration) {
           throw new SessionExpiredError('Your session was signed out.', { superseded: true })
@@ -420,8 +543,17 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     }
   }
 
-  async function signInWithPassword(email: string, password: string): Promise<SupabaseAuthSession> {
-    const startGeneration = sessionGeneration
+  async function requestPasswordGrantSession(
+    email: string,
+    password: string,
+    options?: {
+      startGeneration: number
+      cancelMessage: string
+      invalidMessage: string
+      reauthenticatedAt?: number
+    },
+  ): Promise<SupabaseAuthSession> {
+    const startGeneration = options?.startGeneration ?? sessionGeneration
     const { supabaseUrl, supabaseAnonKey } = ensureAuthConfigured()
     const res = await invokeFetch(`${supabaseUrl}/auth/v1/token?grant_type=password`, {
       method: 'POST',
@@ -433,7 +565,10 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     })
     const { data, isMalformed } = await parseAuthJsonPayload(res)
     if (sessionGeneration !== startGeneration) {
-      throw new SessionExpiredError('Sign-in was cancelled because the session changed.')
+      throw new SessionExpiredError(
+        options?.cancelMessage ?? 'Sign-in was cancelled because the session changed.',
+        { superseded: true },
+      )
     }
     if (!res.ok) {
       throw new Error(
@@ -441,21 +576,63 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
           data?.msg ||
           (isMalformed
             ? 'Authentication service returned an unexpected response. Please try again.'
-            : 'Authentication failed.'),
+            : (options?.invalidMessage ?? 'Authentication failed.')),
       )
     }
     if (isMalformed || !data) {
       throw new Error('Authentication service returned an unexpected response. Please try again.')
     }
-    const session = buildSessionFromAuthPayload(
+    return buildSessionFromAuthPayload(
       data,
       { id: data.user?.id || '', email: data.user?.email || email },
       '',
       deps.nowMs(),
       supabaseUrl,
+      'password',
+      options?.reauthenticatedAt,
     )
+  }
+
+  async function signInWithPassword(email: string, password: string): Promise<SupabaseAuthSession> {
+    const startGeneration = sessionGeneration
+    const session = await requestPasswordGrantSession(email, password, {
+      startGeneration,
+      cancelMessage: 'Sign-in was cancelled because the session changed.',
+      invalidMessage: 'Authentication failed.',
+    })
     if (sessionGeneration !== startGeneration) {
-      throw new SessionExpiredError('Sign-in was cancelled because the session changed.')
+      throw new SessionExpiredError('Sign-in was cancelled because the session changed.', {
+        superseded: true,
+      })
+    }
+    sessionGeneration++
+    inFlightRefresh = null
+    saveSession(session)
+    return session
+  }
+
+  async function reauthenticateWithPassword(password: string): Promise<SupabaseAuthSession> {
+    const current = getStoredSession()
+    if (!current || !current.user.email) {
+      throw new SessionExpiredError('Authentication session required.')
+    }
+    if (!password) {
+      throw new Error('Please enter your current password.')
+    }
+    const startGeneration = sessionGeneration
+    const session = await requestPasswordGrantSession(current.user.email, password, {
+      startGeneration,
+      cancelMessage: 'Reauthentication was cancelled because the session changed.',
+      invalidMessage: 'Current password verification failed.',
+      reauthenticatedAt: deps.nowMs(),
+    })
+    if (current.user.id && session.user.id && session.user.id !== current.user.id) {
+      throw new Error('Authenticated user identity mismatch during reauthentication.')
+    }
+    if (sessionGeneration !== startGeneration) {
+      throw new SessionExpiredError('Reauthentication was cancelled because the session changed.', {
+        superseded: true,
+      })
     }
     sessionGeneration++
     inFlightRefresh = null
@@ -537,7 +714,13 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     }
   }
 
-  async function startGoogleOAuth(redirectPath = OAUTH_CALLBACK_PATH): Promise<string> {
+  async function beginGoogleOAuthFlow(options: {
+    redirectPath: string
+    purpose: 'signin' | 'reauth'
+    expectedUserId?: string
+    returnTo?: string
+    prompt?: string
+  }): Promise<string> {
     const { supabaseUrl } = ensureAuthConfigured()
     const origin = deps.getOrigin()
     if (!origin) {
@@ -548,7 +731,7 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       throw new Error('Browser storage is unavailable to persist PKCE verification state.')
     }
 
-    const redirectTo = new URL(redirectPath, origin).toString()
+    const redirectTo = new URL(options.redirectPath, origin).toString()
     const { codeVerifier, codeChallenge } = await generatePkcePair()
 
     const pkceState: StoredPkceState = {
@@ -556,6 +739,9 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       authOrigin: supabaseUrl,
       redirectTo,
       createdAt: deps.nowMs(),
+      purpose: options.purpose,
+      ...(options.expectedUserId ? { expectedUserId: options.expectedUserId } : {}),
+      ...(options.returnTo ? { returnTo: options.returnTo } : {}),
     }
     storage.setItem(PKCE_VERIFIER_KEY, JSON.stringify(pkceState))
 
@@ -564,11 +750,49 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
     authorizeUrl.searchParams.set('redirect_to', redirectTo)
     authorizeUrl.searchParams.set('code_challenge', codeChallenge)
     authorizeUrl.searchParams.set('code_challenge_method', 's256')
+    if (options.prompt) {
+      authorizeUrl.searchParams.set('prompt', options.prompt)
+    }
 
     const finalUrl = authorizeUrl.toString()
     const navigate = deps.navigateTo ?? defaultNavigateTo
     navigate(finalUrl)
     return finalUrl
+  }
+
+  async function startGoogleOAuth(redirectPath = OAUTH_CALLBACK_PATH): Promise<string> {
+    return beginGoogleOAuthFlow({
+      redirectPath,
+      purpose: 'signin',
+    })
+  }
+
+  async function startGoogleReauthentication(
+    returnToPath = '/settings?reauth=delete-account',
+  ): Promise<string> {
+    const current = getStoredSession()
+    if (!current?.user.id) {
+      throw new SessionExpiredError('Authentication session required.')
+    }
+    return beginGoogleOAuthFlow({
+      redirectPath: OAUTH_CALLBACK_PATH,
+      purpose: 'reauth',
+      expectedUserId: current.user.id,
+      returnTo: returnToPath,
+      prompt: 'select_account',
+    })
+  }
+
+  function getPostOAuthRedirect(callbackUrl: string): string {
+    try {
+      const parsedUrl = new URL(callbackUrl)
+      const authCode = parsedUrl.searchParams.get('code')?.trim()
+      if (!authCode) return '/dashboard'
+      const { supabaseUrl } = ensureAuthConfigured()
+      return oauthReturnToByCode.get(`${supabaseUrl}:${authCode}`) ?? '/dashboard'
+    } catch {
+      return '/dashboard'
+    }
   }
 
   async function completeOAuthCallback(callbackUrl: string): Promise<SupabaseAuthSession> {
@@ -693,13 +917,26 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
         )
       }
 
+      const isReauth = pkce.purpose === 'reauth'
       const session = buildSessionFromAuthPayload(
         data,
         { id: data.user?.id || '', email: data.user?.email || '' },
         '',
         deps.nowMs(),
         supabaseUrl,
+        'google',
+        isReauth ? deps.nowMs() : undefined,
       )
+      if (isReauth) {
+        const expectedUserId = typeof pkce.expectedUserId === 'string' ? pkce.expectedUserId.trim() : ''
+        const returnedUserId = typeof data.user?.id === 'string' ? data.user.id.trim() : ''
+        if (!expectedUserId || !returnedUserId || returnedUserId !== expectedUserId) {
+          clearPkceState()
+          throw new OAuthCallbackError(
+            'Unable to verify your Google account identity for reauthentication. Please sign in with your current account to confirm deletion.',
+          )
+        }
+      }
       if (sessionGeneration !== startGeneration) {
         throw new OAuthCallbackError('Google authentication was cancelled because the session changed.', {
           isCancelled: true,
@@ -711,8 +948,10 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
       saveSession(session)
       if (completedOAuthCodes.size > 10) {
         completedOAuthCodes.clear()
+        oauthReturnToByCode.clear()
       }
       completedOAuthCodes.set(cacheKey, session)
+      oauthReturnToByCode.set(cacheKey, isReauth ? (pkce.returnTo || '/settings?reauth=delete-account') : '/dashboard')
       return session
     }
 
@@ -747,17 +986,23 @@ export function createSupabaseAuthClient(deps: SupabaseAuthClientDeps) {
 
   return {
     getSessionGeneration,
+    getAuthProvider,
+    hasRecentReauthentication,
     getStoredSession,
     hasValidOrRefreshableSession,
     saveSession,
     clearSession,
+    clearLocalAuthState,
     refreshSession,
     ensureFreshSession,
     signInWithPassword,
+    reauthenticateWithPassword,
     signUp,
     recoverPassword,
     startGoogleOAuth,
+    startGoogleReauthentication,
     completeOAuthCallback,
+    getPostOAuthRedirect,
     signOut,
   }
 }

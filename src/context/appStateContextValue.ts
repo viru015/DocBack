@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { AuthProviderKind } from '@/services/supabaseAuthClient'
 import type {
   ActivityLogItem,
   AppNotification,
@@ -100,8 +101,12 @@ export interface AppStateContextValue {
     password: string,
   ) => Promise<{ requiresEmailConfirmation: boolean }>
   loginWithGoogleApi: () => Promise<void>
-  completeGoogleOAuthApi: (callbackUrl: string) => Promise<void>
+  completeGoogleOAuthApi: (callbackUrl: string) => Promise<string>
   logoutDemo: () => void
+  authProvider: AuthProviderKind
+  hasRecentReauth: boolean
+  reauthenticateWithGoogle: () => Promise<void>
+  deleteAccount: (options?: { password?: string }) => Promise<void>
 
   // Document Actions
   addDocument: (input: AddDocumentInput) => Promise<DocumentItem>

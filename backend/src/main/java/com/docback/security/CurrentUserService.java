@@ -14,11 +14,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class CurrentUserService {
 
-    public UUID getCurrentUserId() {
+    public Jwt getCurrentJwt() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)) {
             throw new BadRequestException("Authenticated user context is missing");
         }
+        return jwt;
+    }
+
+    public UUID getCurrentUserId() {
+        Jwt jwt = getCurrentJwt();
         try {
             return UUID.fromString(jwt.getSubject());
         } catch (IllegalArgumentException | NullPointerException ex) {

@@ -28,6 +28,7 @@ import com.docback.exception.StorageException;
 import com.docback.repository.CategoryRepository;
 import com.docback.repository.ProfileRepository;
 import com.docback.service.StorageService;
+import com.docback.service.SupabaseAuthAdminService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +70,9 @@ class DocBackApiIntegrationTest {
 
     @MockitoBean
     private StorageService storageService;
+
+    @MockitoBean
+    private SupabaseAuthAdminService supabaseAuthAdminService;
 
     private UUID userA;
     private UUID userB;

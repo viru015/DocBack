@@ -5,6 +5,9 @@ import com.docback.entity.DocumentTagId;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface DocumentTagRepository extends JpaRepository<DocumentTag, DocumentTagId> {
 
@@ -21,4 +24,8 @@ public interface DocumentTagRepository extends JpaRepository<DocumentTag, Docume
     void deleteAllByUserIdAndIdDocumentId(UUID userId, UUID documentId);
 
     void deleteAllByUserIdAndIdTagId(UUID userId, UUID tagId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("DELETE FROM DocumentTag dt WHERE dt.userId = :userId")
+    int deleteAllByUserId(@Param("userId") UUID userId);
 }

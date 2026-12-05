@@ -157,19 +157,22 @@ export function createDocbackApi(requestImpl: typeof apiRequest = apiRequest) {
   getProfile(token: string): Promise<BackendProfile> {
     return requestImpl('/api/profile', { token })
   },
-  updateProfile(
-    token: string,
-    payload: {
-      fullName: string
-      educationLevel: string
-      institution?: string
-      academicYear?: string
-      studentIdLabel?: string
-      notificationPreferences?: Record<string, boolean>
+    updateProfile(
+      token: string,
+      payload: {
+        fullName: string
+        educationLevel: string
+        institution?: string
+        academicYear?: string
+        studentIdLabel?: string
+        notificationPreferences?: Record<string, boolean>
+      },
+    ): Promise<BackendProfile> {
+      return requestImpl('/api/profile', { method: 'PUT', token, body: payload })
     },
-  ): Promise<BackendProfile> {
-    return requestImpl('/api/profile', { method: 'PUT', token, body: payload })
-  },
+    deleteProfile(token: string): Promise<void> {
+      return requestImpl('/api/profile', { method: 'DELETE', token })
+    },
 
   listDocuments(
     token: string,
