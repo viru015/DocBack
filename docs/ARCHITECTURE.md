@@ -51,7 +51,7 @@ DocBack/
 ├── supabase/
 │   ├── config.jsonc            # Local Supabase CLI stack configuration
 │   └── migrations/             # Versioned PostgreSQL + private storage migrations
-└── docs/                       # Technical documentation & overnight report
+└── docs/                       # Technical documentation
 ```
 
 ## 3. Authentication & Data Flows
@@ -84,5 +84,5 @@ sequenceDiagram
 | --- | --- |
 | React + Vite UI (16 pages, Dark/Light themes, ErrorBoundary, lazy routes) | **Implemented and verified** (`npm.cmd run lint`, `npm.cmd run build`, Node tests) |
 | Frontend API Layer & Dual-Mode Context (`AppStateContext`, `authRequestRunner`, `docbackApi`, `supabaseAuthClient`) | **Implemented & verified** (single-flight refresh, cross-tab logout sync, timeouts, `X-Request-Id`) |
-| Local & Hosted PostgreSQL Schema + Private Storage Buckets (`xwudgdxctxfvudxilwrg`) | **Applied & Verified** (`4` migrations, 9 tables with RLS, Security Advisor `0` issues) |
+| PostgreSQL Schema & Private Storage Buckets (`supabase/migrations/`) | **Applied & Verified** (`4` migrations, 9 tables with RLS, Security Advisor clean) |
 | Spring Boot REST API (JWKS, Quota Ledger, Tags, Category Delete, SHA-256 Backup/Restore/Delete, Reauthenticated Account Deletion) | **Implemented & verified** (`mvnw.cmd test` JUnit + MockMvc suite) |

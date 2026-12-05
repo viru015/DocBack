@@ -1,14 +1,12 @@
-import { Tag } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { TagColor } from '@/types'
 
-const TAG_COLOR_CLASSES: Record<TagColor, string> = {
-  blue: 'border-blue-500/35 bg-blue-500/12 text-blue-500',
-  teal: 'border-teal-500/35 bg-teal-500/12 text-teal-500',
-  indigo: 'border-indigo-500/35 bg-indigo-500/12 text-indigo-500',
-  amber: 'border-amber-500/35 bg-amber-500/12 text-amber-500',
-  slate: 'border-slate-500/35 bg-slate-500/12 text-slate-400',
+const TAG_DOT_HEX: Record<TagColor, string> = {
+  blue: '#2f6fdb',
+  teal: '#178379',
+  indigo: '#5552c7',
+  amber: '#c77c16',
+  slate: '#64748b',
 }
 
 interface TagBadgeProps {
@@ -18,18 +16,25 @@ interface TagBadgeProps {
   showIcon?: boolean
 }
 
-export function TagBadge({ name, color = 'slate', className, showIcon = false }: TagBadgeProps) {
+export function TagBadge({
+  name,
+  color = 'slate',
+  className,
+  showIcon = false,
+}: TagBadgeProps) {
+  const hex = TAG_DOT_HEX[color] ?? TAG_DOT_HEX.slate
   return (
-    <Badge
-      variant="outline"
+    <span
       className={cn(
-        'text-[11px] font-medium gap-1',
-        TAG_COLOR_CLASSES[color] ?? TAG_COLOR_CLASSES.slate,
+        'inline-flex h-[22px] items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 text-[11.5px] font-medium text-ink-2',
         className,
       )}
     >
-      {showIcon && <Tag className="h-2.5 w-2.5 shrink-0" />}
+      <span
+        className={cn('rounded-full shrink-0', showIcon ? 'size-1.5' : 'size-1.5')}
+        style={{ background: hex }}
+      />
       <span className="truncate max-w-[120px]">{name}</span>
-    </Badge>
+    </span>
   )
 }

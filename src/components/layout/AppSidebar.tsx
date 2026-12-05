@@ -1,23 +1,37 @@
-import { NavLink } from 'react-router-dom'
+import { Link, NavLink, useNavigate } from 'react-router-dom'
 import {
   ArchiveRestore,
   BellRing,
   ChevronLeft,
   ChevronRight,
+  ChevronsUpDown,
   Files,
   FolderKanban,
   LayoutDashboard,
   LogOut,
+  Moon,
   Settings,
-  Tags,
+  Shapes,
+  Sun,
+  Upload,
   UserCircle,
   X,
 } from 'lucide-react'
 import { AppBrand } from '@/components/common/AppBrand'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { useAppState } from '@/hooks/useAppState'
+import { useTheme } from '@/hooks/useTheme'
+import { cn } from '@/lib/utils'
 import { STORAGE_QUOTA_BYTES } from '@/utils/constants'
 import { formatBytes, getStorageUsagePercentage } from '@/utils/formatters'
-import { cn } from '@/lib/utils'
 
 interface AppSidebarProps {
   collapsed: boolean
@@ -30,18 +44,30 @@ interface AppSidebarProps {
   overdueRemindersCount: number
 }
 
-const PRIMARY_NAV = [
-  { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard },
-  { label: 'My Documents', to: '/documents', icon: Files },
-  { label: 'My Folders', to: '/folders', icon: FolderKanban },
-  { label: 'Categories', to: '/categories', icon: Tags },
-  { label: 'Reminders', to: '/reminders', icon: BellRing },
-  { label: 'Backup & Recovery', to: '/backup', icon: ArchiveRestore },
-] as const
-
-const ACCOUNT_NAV = [
-  { label: 'Profile', to: '/profile', icon: UserCircle },
-  { label: 'Settings', to: '/settings', icon: Settings },
+const NAV_GROUPS = [
+  {
+    group: 'Library',
+    items: [
+      { label: 'Overview', to: '/dashboard', icon: LayoutDashboard },
+      { label: 'All documents', to: '/documents', icon: Files },
+      { label: 'Folders', to: '/folders', icon: FolderKanban },
+      { label: 'Categories & Tags', to: '/categories', icon: Shapes },
+    ],
+  },
+  {
+    group: 'Safety',
+    items: [
+      { label: 'Reminders', to: '/reminders', icon: BellRing },
+      { label: 'Backup & Recovery', to: '/backup', icon: ArchiveRestore },
+    ],
+  },
+  {
+    group: 'Account',
+    items: [
+      { label: 'Profile', to: '/profile', icon: UserCircle },
+      { label: 'Settings', to: '/settings', icon: Settings },
+    ],
+  },
 ] as const
 
 export function AppSidebar({
@@ -54,87 +80,125 @@ export function AppSidebar({
   quotaBytes = STORAGE_QUOTA_BYTES,
   overdueRemindersCount,
 }: AppSidebarProps) {
+  const navigate = useNavigate()
+  const { profile } = useAppState()
+  const { theme, toggleTheme } = useTheme()
   const storagePct = getStorageUsagePercentage(usedStorageBytes, quotaBytes)
 
-  const renderNavContent = (isMobile: boolean) => {
-    const isCompact = !isMobile && collapsed
-
-    return (
-      <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
-        {/* Top brand bar */}
-        <div
-          className={cn(
-            'flex h-16 items-center border-b border-sidebar-border px-4',
-            isCompact ? 'justify-center px-2' : 'justify-between',
-          )}
-        >
-          <AppBrand collapsed={isCompact} to="/dashboard" showTagline={!isCompact} />
-
-          {isMobile ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={onCloseMobile}
-              aria-label="Close navigation menu"
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          ) : (
-            !isCompact && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={onToggleCollapse}
-                aria-label="Collapse sidebar"
-                title="Collapse sidebar"
-              >
-                <ChevronLeft className="h-4 w-4 text-muted-foreground" />
-              </Button>
-            )
-          )}
-        </div>
-
-        {!isMobile && isCompact && (
-          <div className="flex justify-center border-b border-sidebar-border py-2">
+  const renderSidebarBody = (compact: boolean, isOverlay: boolean) => (
+    <div className="flex h-full flex-col border-r border-line bg-canvas-elev text-ink">
+      {/* Brand header */}
+      <div
+        className={cn(
+          'flex h-14 shrink-0 items-center',
+          compact ? 'justify-center px-2' : 'justify-between px-4',
+        )}
+      >
+        <AppBrand collapsed={compact} to="/dashboard" />
+        {isOverlay ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+          >
+            <X className="size-4" />
+          </Button>
+        ) : (
+          !compact && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               onClick={onToggleCollapse}
-              aria-label="Expand sidebar"
-              title="Expand sidebar"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="hidden lg:inline-flex text-ink-3"
             >
-              <ChevronRight className="h-4 w-4 text-muted-foreground" />
+              <ChevronLeft className="size-4" />
             </Button>
-          </div>
+          )
         )}
+      </div>
 
-        {/* Navigation links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Main navigation">
-          <div className="space-y-1">
-            {!isCompact && (
-              <p className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Workspace
-              </p>
+      {!isOverlay && compact && (
+        <div className="hidden justify-center pb-2 lg:flex">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onToggleCollapse}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="text-ink-3"
+          >
+            <ChevronRight className="size-4" />
+          </Button>
+        </div>
+      )}
+
+      {/* Primary Upload action */}
+      <div className={cn('px-3', compact && 'flex justify-center px-2')}>
+        {compact ? (
+          <Button
+            type="button"
+            size="icon"
+            onClick={() => {
+              if (isOverlay) onCloseMobile()
+              navigate('/upload')
+            }}
+            aria-label="Upload document"
+            title="Upload document"
+          >
+            <Upload className="size-4" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            className="w-full"
+            onClick={() => {
+              if (isOverlay) onCloseMobile()
+              navigate('/upload')
+            }}
+          >
+            <Upload className="size-4" />
+            Upload documents
+          </Button>
+        )}
+      </div>
+
+      {/* Navigation */}
+      <nav
+        className="flex-1 overflow-y-auto px-3 pb-2"
+        aria-label="Workspace navigation"
+      >
+        {NAV_GROUPS.map((group, gi) => (
+          <div key={group.group}>
+            {!compact ? (
+              <div className="px-2.5 pb-1 pt-5 text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-4">
+                {group.group}
+              </div>
+            ) : (
+              gi > 0 && <span className="mx-auto my-2.5 block h-px w-6 bg-line" />
             )}
-            {PRIMARY_NAV.map((item) => {
+
+            {group.items.map((item) => {
               const Icon = item.icon
-              const showBadge = item.to === '/reminders' && overdueRemindersCount > 0
+              const badge = item.to === '/reminders' ? overdueRemindersCount : 0
               return (
                 <NavLink
                   key={item.to}
                   to={item.to}
-                  onClick={() => isMobile && onCloseMobile()}
-                  title={isCompact ? item.label : undefined}
+                  onClick={() => isOverlay && onCloseMobile()}
+                  title={compact ? item.label : undefined}
                   className={({ isActive }) =>
                     cn(
-                      'group flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                      isCompact && 'justify-center px-2',
+                      'group relative mb-0.5 flex items-center rounded-md transition-colors',
+                      compact ? 'size-10 w-full justify-center' : 'h-9 gap-2.5 px-2.5 text-[13.5px]',
                       isActive
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
+                        ? 'bg-primary-soft font-medium text-on-soft'
+                        : 'text-ink-2 hover:bg-surface-2 hover:text-ink',
                     )
                   }
                 >
@@ -142,128 +206,154 @@ export function AppSidebar({
                     <>
                       <Icon
                         className={cn(
-                          'h-4 w-4 shrink-0',
-                          isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
+                          compact ? 'size-5' : 'size-[18px]',
+                          isActive ? 'text-primary' : 'text-ink-3 group-hover:text-ink-2',
                         )}
+                        strokeWidth={1.75}
                       />
-                      {!isCompact && (
-                        <span className="flex-1 truncate">{item.label}</span>
-                      )}
-                      {!isCompact && showBadge && (
-                        <span className="rounded-full bg-red-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-red-500">
-                          {overdueRemindersCount}
+                      {!compact && <span className="flex-1 truncate">{item.label}</span>}
+                      {!compact && badge > 0 && (
+                        <span className="tnum rounded-full bg-warning-soft px-1.5 text-[11px] font-semibold leading-[18px] text-warning">
+                          {badge}
                         </span>
                       )}
+                      {compact && badge > 0 && (
+                        <span className="absolute right-2 top-2 size-2 rounded-full bg-warning ring-2 ring-canvas-elev" />
+                      )}
                     </>
                   )}
                 </NavLink>
               )
             })}
           </div>
+        ))}
+      </nav>
 
-          <div className="space-y-1">
-            {!isCompact && (
-              <p className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Account
-              </p>
-            )}
-            {ACCOUNT_NAV.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  onClick={() => isMobile && onCloseMobile()}
-                  title={isCompact ? item.label : undefined}
-                  className={({ isActive }) =>
-                    cn(
-                      'group flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                      isCompact && 'justify-center px-2',
-                      isActive
-                        ? 'bg-primary/15 text-primary'
-                        : 'text-muted-foreground hover:bg-secondary/70 hover:text-foreground',
-                    )
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <Icon
-                        className={cn(
-                          'h-4 w-4 shrink-0',
-                          isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground',
-                        )}
-                      />
-                      {!isCompact && <span className="truncate">{item.label}</span>}
-                    </>
-                  )}
-                </NavLink>
-              )
-            })}
+      {/* Storage widget */}
+      {!compact && (
+        <div className="m-3 rounded-md border border-line bg-surface p-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-medium text-ink-2">Storage</span>
+            <span className="tnum text-ink-3">
+              {formatBytes(usedStorageBytes)} of {formatBytes(quotaBytes, 0)}
+            </span>
           </div>
-        </nav>
-
-        {/* Bottom storage indicator + Logout */}
-        <div className="border-t border-sidebar-border p-3 space-y-3">
-          {!isCompact && (
-            <div className="rounded-xl border border-border bg-card/60 p-3 space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-foreground">Vault Storage</span>
-                <span className="text-muted-foreground">{storagePct}%</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                <div
-                  className="h-full rounded-full bg-accent transition-all"
-                  style={{ width: `${storagePct}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-muted-foreground">
-                {formatBytes(usedStorageBytes)} of {formatBytes(quotaBytes, 0)}
-              </p>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isMobile) onCloseMobile()
-              onRequestLogout()
-            }}
-            title={isCompact ? 'Logout' : undefined}
-            className={cn(
-              'flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive cursor-pointer',
-              isCompact && 'justify-center px-2',
-            )}
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
+            <div
+              className={cn(
+                'h-full rounded-full transition-[width] duration-500 ease-out',
+                storagePct > 85 ? 'bg-warning' : 'bg-primary',
+              )}
+              style={{ width: `${storagePct}%` }}
+            />
+          </div>
+          <Link
+            to="/backup"
+            onClick={() => isOverlay && onCloseMobile()}
+            className="mt-2.5 inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"
           >
-            <LogOut className="h-4 w-4 shrink-0" />
-            {!isCompact && <span>Logout</span>}
-          </button>
+            Manage backups <ChevronRight className="size-3" />
+          </Link>
         </div>
+      )}
+
+      {/* User profile menu */}
+      <div className="border-t border-line p-2">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Account menu"
+              className={cn(
+                'flex w-full items-center gap-3 rounded-md text-left transition-colors hover:bg-surface-2 cursor-pointer',
+                compact ? 'justify-center p-1.5' : 'p-2',
+              )}
+            >
+              <span className="inline-flex size-8 shrink-0 select-none items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-on-soft ring-1 ring-inset ring-line">
+                {profile.avatarInitials}
+              </span>
+              {!compact && (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-ink">
+                      {profile.fullName}
+                    </span>
+                    <span className="block truncate text-xs text-ink-3">{profile.email}</span>
+                  </span>
+                  <ChevronsUpDown className="size-4 text-ink-4" />
+                </>
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align={compact ? 'start' : 'end'} className="w-56">
+            <DropdownMenuLabel className="font-normal">
+              <p className="text-sm font-semibold text-ink">{profile.fullName}</p>
+              <p className="truncate text-xs text-ink-3">{profile.email}</p>
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() => {
+                if (isOverlay) onCloseMobile()
+                navigate('/profile')
+              }}
+            >
+              <UserCircle className="size-4" />
+              Profile
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => {
+                if (isOverlay) onCloseMobile()
+                navigate('/settings')
+              }}
+            >
+              <Settings className="size-4" />
+              Settings
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={toggleTheme}>
+              {theme === 'dark' ? <Sun className="size-4" /> : <Moon className="size-4" />}
+              {theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onRequestLogout}
+              className="text-danger focus:bg-danger-soft focus:text-danger"
+            >
+              <LogOut className="size-4" />
+              Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-    )
-  }
+    </div>
+  )
 
   return (
     <>
-      {/* Desktop sidebar */}
-      <aside
-        className={cn(
-          'hidden lg:block shrink-0 transition-all duration-200',
-          collapsed ? 'w-[72px]' : 'w-64',
-        )}
-      >
-        <div className="sticky top-0 h-screen">{renderNavContent(false)}</div>
+      {/* Tablet (md..lg): clean 68px icon rail; Desktop (lg+): 256px sidebar or collapsible rail */}
+      <aside className="sticky top-0 hidden h-screen shrink-0 md:flex lg:hidden w-[68px]">
+        <div className="w-[68px]">{renderSidebarBody(true, false)}</div>
       </aside>
 
-      {/* Mobile drawer */}
+      <aside
+        className={cn(
+          'sticky top-0 hidden h-screen shrink-0 transition-[width] duration-200 lg:flex',
+          collapsed ? 'w-[68px]' : 'w-[256px]',
+        )}
+      >
+        <div className="w-full">{renderSidebarBody(collapsed, false)}</div>
+      </aside>
+
+      {/* Mobile optional drawer fallback */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-[2px]"
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <button
+            type="button"
+            aria-label="Close menu backdrop"
             onClick={onCloseMobile}
-            aria-hidden="true"
+            className="fixed inset-0 bg-ink/40 backdrop-blur-[2px]"
           />
-          <aside className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw]">
-            {renderNavContent(true)}
+          <aside className="relative z-10 h-full w-72 max-w-[85vw]">
+            {renderSidebarBody(false, true)}
           </aside>
         </div>
       )}

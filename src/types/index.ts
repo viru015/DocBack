@@ -155,6 +155,8 @@ export interface AppNotification {
 
 export type ThemeMode = 'dark' | 'light'
 
+export type ThemeDirection = 'archive' | 'graphite' | 'sandstone'
+
 export type DataMode = 'mock' | 'api'
 
 export type ActivityEntityType =

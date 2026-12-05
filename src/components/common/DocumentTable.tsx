@@ -1,10 +1,11 @@
-import { FileImage, FileText, Folder } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { CategoryBadge } from './CategoryBadge'
+import { Folder } from 'lucide-react'
+import { CategoryDot } from './CategoryBadge'
 import { DocumentActionsMenu } from './DocumentActionsMenu'
+import { DocThumb, KindPill } from './DocThumb'
 import { TagBadge } from './TagBadge'
 import type { DocumentItem } from '@/types'
-import { formatBytes, formatDate } from '@/utils/formatters'
+import { formatBytes, relTime } from '@/utils/formatters'
+import { THUMB_SIZES } from '@/utils/visualTokens'
 
 interface DocumentTableProps {
   documents: DocumentItem[]
@@ -26,49 +27,38 @@ export function DocumentTable({
   onDelete,
 }: DocumentTableProps) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-border bg-card">
+    <div className="overflow-x-auto rounded-lg border border-line bg-surface shadow-card">
       <table className="w-full border-collapse text-left text-sm">
         <thead>
-          <tr className="border-b border-border bg-muted/40 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            <th className="px-4 py-3">Document</th>
-            <th className="hidden md:table-cell px-4 py-3">Category</th>
-            <th className="hidden lg:table-cell px-4 py-3">Folder</th>
-            <th className="hidden sm:table-cell px-4 py-3">Type</th>
-            <th className="hidden sm:table-cell px-4 py-3">Size</th>
-            <th className="hidden md:table-cell px-4 py-3">Uploaded</th>
-            <th className="px-4 py-3 text-right">Actions</th>
+          <tr className="border-b border-line bg-surface-2/50 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+            <th className="px-4 py-2.5">Name</th>
+            <th className="hidden md:table-cell px-4 py-2.5">Category</th>
+            <th className="hidden lg:table-cell px-4 py-2.5">Folder</th>
+            <th className="hidden sm:table-cell px-4 py-2.5">Type</th>
+            <th className="hidden sm:table-cell px-4 py-2.5 text-right">Size</th>
+            <th className="hidden md:table-cell px-4 py-2.5 text-right">Uploaded</th>
+            <th className="w-12 px-3 py-2.5 text-right">
+              <span className="sr-only">Actions</span>
+            </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border">
+        <tbody className="divide-y divide-line">
           {documents.map((doc) => {
-            const isPdf = doc.fileType === 'PDF'
             const folderName = doc.folderId ? folderMap[doc.folderId] : undefined
             return (
               <tr
                 key={doc.id}
                 onClick={() => onPreview(doc)}
-                className="group cursor-pointer transition-colors hover:bg-secondary/50"
+                className="group cursor-pointer transition-colors hover:bg-surface-2/60"
               >
-                <td className="px-4 py-3">
+                <td className="px-4 py-2.5">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={
-                        isPdf
-                          ? 'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary'
-                          : 'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent'
-                      }
-                    >
-                      {isPdf ? (
-                        <FileText className="h-4 w-4" />
-                      ) : (
-                        <FileImage className="h-4 w-4" />
-                      )}
-                    </div>
+                    <DocThumb doc={doc} size="sm" className={THUMB_SIZES.sm} />
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-foreground group-hover:text-primary transition-colors max-w-[200px] sm:max-w-[260px]">
+                      <p className="truncate text-[13.5px] font-medium text-ink group-hover:text-primary transition-colors max-w-[200px] sm:max-w-[260px]">
                         {doc.title}
                       </p>
-                      <p className="truncate text-xs text-muted-foreground max-w-[200px] sm:max-w-[260px]">
+                      <p className="truncate text-xs text-ink-3 max-w-[200px] sm:max-w-[260px]">
                         {doc.fileName}
                       </p>
                       {doc.tags && doc.tags.length > 0 && (
@@ -77,7 +67,7 @@ export function DocumentTable({
                             <TagBadge key={tag.id} name={tag.name} color={tag.color} />
                           ))}
                           {doc.tags.length > 2 && (
-                            <span className="text-[10px] text-muted-foreground self-center">
+                            <span className="text-[10.5px] text-ink-3 self-center">
                               +{doc.tags.length - 2}
                             </span>
                           )}
@@ -86,25 +76,31 @@ export function DocumentTable({
                     </div>
                   </div>
                 </td>
-                <td className="hidden md:table-cell px-4 py-3">
-                  <CategoryBadge category={doc.category} />
+                <td className="hidden md:table-cell px-4 py-2.5">
+                  <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-2">
+                    <CategoryDot category={doc.category} />
+                    {doc.category}
+                  </span>
                 </td>
-                <td className="hidden lg:table-cell px-4 py-3 text-muted-foreground">
+                <td className="hidden lg:table-cell px-4 py-2.5 text-[13px] text-ink-3">
                   <span className="inline-flex items-center gap-1.5">
-                    <Folder className="h-3.5 w-3.5 shrink-0" />
+                    <Folder className="size-3.5 shrink-0" />
                     <span className="truncate max-w-[150px]">{folderName || 'Unfiled'}</span>
                   </span>
                 </td>
-                <td className="hidden sm:table-cell px-4 py-3">
-                  <Badge variant="secondary">{doc.fileType}</Badge>
+                <td className="hidden sm:table-cell px-4 py-2.5">
+                  <KindPill fileType={doc.fileType} />
                 </td>
-                <td className="hidden sm:table-cell px-4 py-3 text-muted-foreground whitespace-nowrap">
+                <td className="hidden sm:table-cell px-4 py-2.5 text-right text-xs text-ink-3 tnum whitespace-nowrap">
                   {formatBytes(doc.fileSizeBytes)}
                 </td>
-                <td className="hidden md:table-cell px-4 py-3 text-muted-foreground whitespace-nowrap">
-                  {formatDate(doc.uploadDate)}
+                <td className="hidden md:table-cell px-4 py-2.5 text-right text-xs text-ink-3 tnum whitespace-nowrap">
+                  {relTime(doc.uploadDate)}
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td
+                  className="px-3 py-2.5 text-right"
+                  onClick={(e) => e.stopPropagation()}
+                >
                   <DocumentActionsMenu
                     document={doc}
                     onPreview={onPreview}

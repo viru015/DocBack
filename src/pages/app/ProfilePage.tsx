@@ -82,45 +82,51 @@ export function ProfilePage() {
                 setIsEditing(true)
               }}
             >
-              <Pencil className="h-4 w-4" />
-              Edit Profile
+              <Pencil className="size-4" />
+              Edit profile
             </Button>
           )
         }
       />
 
       {savedBanner && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-500">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2 rounded-md border border-success/25 bg-success-soft px-4 py-3 text-xs text-success">
+          <CheckCircle2 className="size-4 shrink-0" />
           <span>
             {isApiMode
               ? 'Profile updated in your DocBack account.'
-              : 'Profile updated in local demo storage.'}
+              : 'Profile updated in local preview storage.'}
           </span>
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Summary card */}
+        {/* Identity summary */}
         <Card className="lg:col-span-4 h-fit">
-          <CardContent className="p-6 flex flex-col items-center text-center space-y-4">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/15 border border-primary/25 text-2xl font-bold text-primary">
+          <CardContent className="flex flex-col items-center space-y-4 p-6 text-center">
+            <div className="flex size-16 items-center justify-center rounded-full border border-line bg-primary-soft text-xl font-semibold text-on-soft">
               {profile.avatarInitials}
             </div>
             <div className="space-y-1">
-              <h2 className="text-lg font-semibold text-foreground">{profile.fullName}</h2>
-              <p className="text-xs text-muted-foreground">{profile.email}</p>
+              <h2 className="font-display text-[22px] leading-tight text-ink">
+                {profile.fullName}
+              </h2>
+              <p className="text-xs text-ink-3">{profile.email}</p>
             </div>
-            <Badge variant="accent">{profile.educationLevel}</Badge>
+            <Badge>{profile.educationLevel}</Badge>
 
-            <div className="w-full border-t border-border pt-4 grid grid-cols-2 gap-3 text-center">
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-lg font-bold text-foreground">{documents.length}</p>
-                <p className="text-[11px] text-muted-foreground">Documents</p>
+            <div className="grid w-full grid-cols-2 gap-3 border-t border-line pt-4 text-center">
+              <div className="rounded-md border border-line bg-surface-2/60 p-3">
+                <p className="font-display tnum text-[24px] leading-none text-ink">
+                  {documents.length}
+                </p>
+                <p className="mt-1 text-[11px] text-ink-3">Documents</p>
               </div>
-              <div className="rounded-lg border border-border bg-muted/30 p-3">
-                <p className="text-lg font-bold text-foreground">{folders.length}</p>
-                <p className="text-[11px] text-muted-foreground">Folders</p>
+              <div className="rounded-md border border-line bg-surface-2/60 p-3">
+                <p className="font-display tnum text-[24px] leading-none text-ink">
+                  {folders.length}
+                </p>
+                <p className="mt-1 text-[11px] text-ink-3">Folders</p>
               </div>
             </div>
           </CardContent>
@@ -128,12 +134,12 @@ export function ProfilePage() {
 
         {/* Details / Edit form */}
         <Card className="lg:col-span-8">
-          <CardHeader>
+          <CardHeader className="border-b border-line pb-4">
             <CardTitle>
-              {isEditing ? 'Edit Student Profile' : 'Academic & Account Information'}
+              {isEditing ? 'Edit student profile' : 'Academic & account information'}
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="pt-5">
             {isEditing ? (
               <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -141,7 +147,7 @@ export function ProfilePage() {
                     <Label htmlFor="prof-name">Full name</Label>
                     <Input id="prof-name" {...register('fullName')} />
                     {errors.fullName && (
-                      <p className="text-xs text-destructive">{errors.fullName.message}</p>
+                      <p className="text-xs text-danger">{errors.fullName.message}</p>
                     )}
                   </div>
 
@@ -154,12 +160,12 @@ export function ProfilePage() {
                       {...register('email')}
                     />
                     {isApiMode && (
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-[11px] text-ink-3">
                         Account email is managed by Supabase Auth.
                       </p>
                     )}
                     {errors.email && (
-                      <p className="text-xs text-destructive">{errors.email.message}</p>
+                      <p className="text-xs text-danger">{errors.email.message}</p>
                     )}
                   </div>
 
@@ -186,10 +192,10 @@ export function ProfilePage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label htmlFor="prof-id">Student ID label (Demo)</Label>
+                    <Label htmlFor="prof-id">Student ID label</Label>
                     <Input id="prof-id" {...register('studentIdLabel')} />
                     {errors.studentIdLabel && (
-                      <p className="text-xs text-destructive">
+                      <p className="text-xs text-danger">
                         {errors.studentIdLabel.message}
                       </p>
                     )}
@@ -199,9 +205,7 @@ export function ProfilePage() {
                     <Label htmlFor="prof-inst">School / College</Label>
                     <Input id="prof-inst" {...register('institution')} />
                     {errors.institution && (
-                      <p className="text-xs text-destructive">
-                        {errors.institution.message}
-                      </p>
+                      <p className="text-xs text-danger">{errors.institution.message}</p>
                     )}
                   </div>
 
@@ -209,74 +213,66 @@ export function ProfilePage() {
                     <Label htmlFor="prof-year">Academic year / Program</Label>
                     <Input id="prof-year" {...register('academicYear')} />
                     {errors.academicYear && (
-                      <p className="text-xs text-destructive">
+                      <p className="text-xs text-danger">
                         {errors.academicYear.message}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="flex justify-end gap-2 border-t border-border pt-4">
+                <div className="flex justify-end gap-2 border-t border-line pt-4">
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     onClick={() => setIsEditing(false)}
                   >
                     Cancel
                   </Button>
-                  <Button type="submit">Save Profile</Button>
+                  <Button type="submit">Save changes</Button>
                 </div>
               </form>
             ) : (
               <dl className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-1">
-                  <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <User className="h-3.5 w-3.5" />
+                <div className="space-y-1 rounded-md border border-line bg-surface-2/40 p-4">
+                  <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                    <User className="size-3.5" />
                     Full name
                   </dt>
-                  <dd className="text-sm font-semibold text-foreground">{profile.fullName}</dd>
+                  <dd className="text-sm font-medium text-ink">{profile.fullName}</dd>
                 </div>
 
-                <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-1">
-                  <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Mail className="h-3.5 w-3.5" />
+                <div className="space-y-1 rounded-md border border-line bg-surface-2/40 p-4">
+                  <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                    <Mail className="size-3.5" />
                     Email address
                   </dt>
-                  <dd className="text-sm font-semibold text-foreground break-all">
-                    {profile.email}
-                  </dd>
+                  <dd className="break-all text-sm font-medium text-ink">{profile.email}</dd>
                 </div>
 
-                <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-1">
-                  <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <GraduationCap className="h-3.5 w-3.5" />
+                <div className="space-y-1 rounded-md border border-line bg-surface-2/40 p-4">
+                  <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                    <GraduationCap className="size-3.5" />
                     Education level
                   </dt>
-                  <dd className="text-sm font-semibold text-foreground">
-                    {profile.educationLevel}
-                  </dd>
+                  <dd className="text-sm font-medium text-ink">{profile.educationLevel}</dd>
                 </div>
 
-                <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-1">
-                  <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <GraduationCap className="h-3.5 w-3.5" />
+                <div className="space-y-1 rounded-md border border-line bg-surface-2/40 p-4">
+                  <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                    <GraduationCap className="size-3.5" />
                     Academic year
                   </dt>
-                  <dd className="text-sm font-semibold text-foreground">
-                    {profile.academicYear}
-                  </dd>
+                  <dd className="text-sm font-medium text-ink">{profile.academicYear}</dd>
                 </div>
 
-                <div className="rounded-xl border border-border bg-muted/25 p-4 space-y-1 sm:col-span-2">
-                  <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <School className="h-3.5 w-3.5" />
+                <div className="space-y-1 rounded-md border border-line bg-surface-2/40 p-4 sm:col-span-2">
+                  <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                    <School className="size-3.5" />
                     School / College
                   </dt>
-                  <dd className="text-sm font-semibold text-foreground">
+                  <dd className="text-sm font-medium text-ink">
                     {profile.institution} ·{' '}
-                    <span className="font-normal text-muted-foreground">
-                      {profile.studentIdLabel}
-                    </span>
+                    <span className="font-normal text-ink-3">{profile.studentIdLabel}</span>
                   </dd>
                 </div>
               </dl>

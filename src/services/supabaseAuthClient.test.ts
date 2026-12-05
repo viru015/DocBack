@@ -194,7 +194,7 @@ test('getStoredSession purges tokens issued by a different Supabase authOrigin',
 
   const client = createSupabaseAuthClient({
     getConfig: () => ({
-      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseUrl: 'https://example-project.supabase.co',
       supabaseAnonKey: 'hosted-anon',
     }),
     getStorage: () => storage,
@@ -251,7 +251,7 @@ test('getEnvConfigMismatchWarning flags remote backend paired with local Supabas
   const validHosted = getEnvConfigMismatchWarning({
     dataMode: 'api',
     apiBaseUrl: 'https://docback-backend.onrender.com',
-    supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+    supabaseUrl: 'https://example-project.supabase.co',
     supabaseAnonKey: 'anon',
   })
   assert.equal(validHosted, null)
@@ -273,7 +273,7 @@ test('startGoogleOAuth initiates PKCE Google authorize URL for localhost and pro
 
   const client = createSupabaseAuthClient({
     getConfig: () => ({
-      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseUrl: 'https://example-project.supabase.co',
       supabaseAnonKey: 'anon-key',
     }),
     getStorage: () => storage,
@@ -285,7 +285,7 @@ test('startGoogleOAuth initiates PKCE Google authorize URL for localhost and pro
 
   const localAuthorize = await client.startGoogleOAuth()
   const localUrl = new URL(localAuthorize)
-  assert.equal(localUrl.origin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(localUrl.origin, 'https://example-project.supabase.co')
   assert.equal(localUrl.pathname, '/auth/v1/authorize')
   assert.equal(localUrl.searchParams.get('provider'), 'google')
   assert.equal(localUrl.searchParams.get('redirect_to'), 'http://localhost:5173/auth/callback')
@@ -297,7 +297,7 @@ test('startGoogleOAuth initiates PKCE Google authorize URL for localhost and pro
   const pkceRaw = storage.getItem(PKCE_VERIFIER_KEY)
   assert.ok(pkceRaw)
   const pkce = JSON.parse(pkceRaw) as { codeVerifier: string; authOrigin: string; redirectTo: string }
-  assert.equal(pkce.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(pkce.authOrigin, 'https://example-project.supabase.co')
   assert.equal(pkce.redirectTo, 'http://localhost:5173/auth/callback')
 
   // Verify challenge matches BASE64URL(SHA256(codeVerifier))
@@ -335,7 +335,7 @@ test('completeOAuthCallback exchanges PKCE code once, binds session origin, and 
       throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation")
     }
     const url = String(input)
-    assert.equal(url, 'https://xwudgdxctxfvudxilwrg.supabase.co/auth/v1/token?grant_type=pkce')
+    assert.equal(url, 'https://example-project.supabase.co/auth/v1/token?grant_type=pkce')
     assert.equal(init?.method, 'POST')
     pkceCalls++
     capturedBody = JSON.parse(String(init?.body))
@@ -356,7 +356,7 @@ test('completeOAuthCallback exchanges PKCE code once, binds session origin, and 
 
   const client = createSupabaseAuthClient({
     getConfig: () => ({
-      supabaseUrl: 'https://xwudgdxctxfvudxilwrg.supabase.co',
+      supabaseUrl: 'https://example-project.supabase.co',
       supabaseAnonKey: 'hosted-anon-key',
     }),
     getStorage: () => storage,
@@ -383,20 +383,20 @@ test('completeOAuthCallback exchanges PKCE code once, binds session origin, and 
   assert.equal(capturedBody.code_verifier, storedPkce.codeVerifier)
   assert.equal(s1.accessToken, 'google-access-jwt')
   assert.equal(s1.refreshToken, 'google-refresh-token')
-  assert.equal(s1.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(s1.authOrigin, 'https://example-project.supabase.co')
   assert.equal(s2.accessToken, 'google-access-jwt')
   assert.equal(s3.accessToken, 'google-access-jwt')
   assert.equal(storage.getItem(PKCE_VERIFIER_KEY), null)
 
   const persisted = client.getStoredSession()
   assert.equal(persisted?.accessToken, 'google-access-jwt')
-  assert.equal(persisted?.authOrigin, 'https://xwudgdxctxfvudxilwrg.supabase.co')
+  assert.equal(persisted?.authOrigin, 'https://example-project.supabase.co')
 })
 
 test('completeOAuthCallback handles cancellation, OAuth errors, missing/expired PKCE, and origin mismatch', async () => {
   const storage = createMemoryStorage()
   let now = 1_700_000_000_000
-  let configuredUrl = 'https://xwudgdxctxfvudxilwrg.supabase.co'
+  let configuredUrl = 'https://example-project.supabase.co'
 
   const client = createSupabaseAuthClient({
     getConfig: () => ({
@@ -468,7 +468,7 @@ test('completeOAuthCallback handles cancellation, OAuth errors, missing/expired 
     () => client.completeOAuthCallback('http://localhost:5173/auth/callback?code=mismatch-code'),
     (err: unknown) => err instanceof OAuthCallbackError && err.message.includes('origin changed'),
   )
-  configuredUrl = 'https://xwudgdxctxfvudxilwrg.supabase.co'
+  configuredUrl = 'https://example-project.supabase.co'
 
   // 7. Server-side code exchange rejection clears verifier
   await client.startGoogleOAuth()

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { ArrowLeft, CheckCircle2, Info, UploadCloud } from 'lucide-react'
+import { CheckCircle2, Info, UploadCloud } from 'lucide-react'
 import { PageHeader } from '@/components/common/PageHeader'
 import { TagSelector } from '@/components/common/TagSelector'
 import { UploadDropzone, type QueuedUploadItem } from '@/components/common/UploadDropzone'
@@ -105,7 +105,6 @@ export function UploadDocumentPage() {
     },
   })
 
-  // Compute duplicate-safe names against existing docs in the target folder + already-queued files
   const queuedItems = useMemo<QueuedUploadItem[]>(() => {
     const targetFolder = selectedFolderId === 'none' ? null : selectedFolderId
     const existingNames = documents
@@ -277,47 +276,40 @@ export function UploadDocumentPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Upload Document"
-        description={`Add PDF, JPG, JPEG, or PNG documents up to ${MAX_UPLOAD_SIZE_MB} MB.`}
-        actions={
-          <Button asChild variant="outline">
-            <Link to="/documents">
-              <ArrowLeft className="h-4 w-4" />
-              Back to Library
-            </Link>
-          </Button>
-        }
+        back={{ to: '/documents', label: 'All documents' }}
+        title="Upload documents"
+        description={`Add PDF, JPG, JPEG, or PNG files up to ${MAX_UPLOAD_SIZE_MB} MB each.`}
       />
 
-      {/* Active mode notice */}
-      <div className="flex items-start gap-2.5 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-xs text-foreground">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+      {/* Mode notice */}
+      <div className="flex items-start gap-2.5 rounded-md border border-line bg-surface px-4 py-3 text-xs text-ink-2">
+        <Info className="mt-0.5 size-4 shrink-0 text-primary" />
         {isApiMode ? (
           <span>
-            <strong>Live Private Storage Upload:</strong> Files are validated by header magic
-            bytes on the Spring Boot backend and stored in your authenticated private{' '}
-            <code>documents</code> bucket.
+            <strong className="text-ink">Live Private Storage Upload:</strong> Files are
+            validated by header magic bytes on the Spring Boot backend and stored in your
+            authenticated private <code>documents</code> bucket.
           </span>
         ) : (
           <span>
-            <strong>Frontend Simulation Mode:</strong> Selected files stay locally in your
-            browser memory for preview and testing. Duplicate filenames in the same folder are
+            <strong className="text-ink">Preview Mode:</strong> Selected files stay locally in
+            your browser memory for inspection. Duplicate filenames in the same folder are
             automatically numbered.
           </span>
         )}
       </div>
 
       {uploadedDocIds.length > 0 && (
-        <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5 text-sm text-emerald-500">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
+        <div className="flex flex-col gap-3 rounded-md border border-success/25 bg-success-soft p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-sm text-success">
+            <CheckCircle2 className="mt-0.5 size-5 shrink-0" />
             <div>
               <p className="font-semibold">
                 {isApiMode ? 'Upload complete' : 'Simulated upload complete'} (
                 {uploadedDocIds.length}{' '}
                 {uploadedDocIds.length === 1 ? 'document' : 'documents'})
               </p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-ink-2">
                 {isApiMode
                   ? 'Your files have been stored securely in your DocBack account.'
                   : 'Your files have been added to your local DocBack library.'}
@@ -330,20 +322,20 @@ export function UploadDocumentPage() {
               size="sm"
               onClick={() => navigate(`/documents/${uploadedDocIds[0]}`)}
             >
-              Open Preview
+              Open preview
             </Button>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/documents">View Library</Link>
+            <Button asChild variant="secondary" size="sm">
+              <Link to="/documents">View library</Link>
             </Button>
           </div>
         </div>
       )}
 
       <Card>
-        <CardHeader>
-          <CardTitle>Document File & Metadata</CardTitle>
+        <CardHeader className="border-b border-line pb-4">
+          <CardTitle>Document file & metadata</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pt-5">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
             <UploadDropzone
               selectedFiles={queuedItems}
@@ -358,15 +350,16 @@ export function UploadDocumentPage() {
               <div
                 role="status"
                 aria-live="polite"
-                className="rounded-xl border border-border bg-muted/40 p-4 space-y-2.5"
+                className="space-y-2.5 rounded-md border border-line bg-surface-2/60 p-4"
               >
-                <div className="flex items-center justify-between text-xs font-medium">
+                <div className="flex items-center justify-between text-xs font-medium text-ink">
                   <span>
                     {isApiMode ? 'Uploading to private vault' : 'Simulating upload'} (
-                    {(pendingJob?.items.length ?? queuedItems.length)}{' '}
-                    {(pendingJob?.items.length ?? queuedItems.length) === 1 ? 'file' : 'files'})...
+                    {pendingJob?.items.length ?? queuedItems.length}{' '}
+                    {(pendingJob?.items.length ?? queuedItems.length) === 1 ? 'file' : 'files'}
+                    )...
                   </span>
-                  <span>
+                  <span className="tnum">
                     {isApiMode && (queuedItems.length <= 1 || uploadProgress === 0)
                       ? 'In progress'
                       : `${uploadProgress}%`}
@@ -384,7 +377,7 @@ export function UploadDocumentPage() {
                       size="sm"
                       onClick={handleCancelUpload}
                     >
-                      Cancel Upload
+                      Cancel upload
                     </Button>
                   </div>
                 )}
@@ -393,7 +386,7 @@ export function UploadDocumentPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="doc-title">
+                <Label htmlFor="doc-title" className="text-[13px] font-medium text-ink-2">
                   {queuedItems.length > 1
                     ? 'Primary document title (individual filenames used for batch)'
                     : 'Document title'}
@@ -405,12 +398,12 @@ export function UploadDocumentPage() {
                   {...register('title')}
                 />
                 {errors.title && (
-                  <p className="text-xs text-destructive">{errors.title.message}</p>
+                  <p className="text-xs text-danger">{errors.title.message}</p>
                 )}
               </div>
 
               <div className="space-y-1.5">
-                <Label>Category</Label>
+                <Label className="text-[13px] font-medium text-ink-2">Category</Label>
                 <Controller
                   name="category"
                   control={control}
@@ -436,7 +429,7 @@ export function UploadDocumentPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label>Folder</Label>
+                <Label className="text-[13px] font-medium text-ink-2">Folder</Label>
                 <Controller
                   name="folderId"
                   control={control}
@@ -466,7 +459,9 @@ export function UploadDocumentPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="issue-date">Issue date (optional)</Label>
+                <Label htmlFor="issue-date" className="text-[13px] font-medium text-ink-2">
+                  Issue date (optional)
+                </Label>
                 <Input
                   id="issue-date"
                   type="date"
@@ -476,7 +471,9 @@ export function UploadDocumentPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="expiry-date">Expiry date (optional)</Label>
+                <Label htmlFor="expiry-date" className="text-[13px] font-medium text-ink-2">
+                  Expiry date (optional)
+                </Label>
                 <Input
                   id="expiry-date"
                   type="date"
@@ -484,12 +481,14 @@ export function UploadDocumentPage() {
                   {...register('expiryDate')}
                 />
                 {errors.expiryDate && (
-                  <p className="text-xs text-destructive">{errors.expiryDate.message}</p>
+                  <p className="text-xs text-danger">{errors.expiryDate.message}</p>
                 )}
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <Label htmlFor="doc-notes">Notes (optional)</Label>
+                <Label htmlFor="doc-notes" className="text-[13px] font-medium text-ink-2">
+                  Notes (optional)
+                </Label>
                 <Textarea
                   id="doc-notes"
                   placeholder="Add helpful context such as semester, course code, or renewal notes..."
@@ -499,7 +498,7 @@ export function UploadDocumentPage() {
               </div>
 
               <div className="space-y-1.5 sm:col-span-2">
-                <Label>Tags (optional)</Label>
+                <Label className="text-[13px] font-medium text-ink-2">Tags (optional)</Label>
                 <TagSelector
                   tags={tags}
                   selectedTagIds={selectedTagIds}
@@ -509,10 +508,10 @@ export function UploadDocumentPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+            <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 disabled={isUploading}
                 onClick={() => {
                   handleCancelUpload()
@@ -522,17 +521,17 @@ export function UploadDocumentPage() {
                   setSelectedFolderId(folders[0]?.id ?? 'none')
                 }}
               >
-                Reset Form
+                Reset form
               </Button>
               <Button type="submit" disabled={isUploading}>
-                <UploadCloud className="h-4 w-4" />
+                <UploadCloud className="size-4" />
                 {isUploading
                   ? isApiMode
                     ? 'Uploading...'
-                    : 'Simulating Upload...'
+                    : 'Simulating upload...'
                   : isApiMode
-                    ? 'Upload Document'
-                    : 'Start Simulated Upload'}
+                    ? 'Upload document'
+                    : 'Start simulated upload'}
               </Button>
             </div>
           </form>

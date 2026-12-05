@@ -1,11 +1,14 @@
-import { Calendar, FileImage, FileText, Folder } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { Folder } from 'lucide-react'
+import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { CategoryBadge } from './CategoryBadge'
+import { CategoryDot } from './CategoryBadge'
 import { DocumentActionsMenu } from './DocumentActionsMenu'
+import { DocThumb, KindPill } from './DocThumb'
 import { TagBadge } from './TagBadge'
 import type { DocumentItem } from '@/types'
 import { formatBytes, formatDate } from '@/utils/formatters'
+import { THUMB_SIZES } from '@/utils/visualTokens'
+import { cn } from '@/lib/utils'
 
 interface DocumentCardProps {
   document: DocumentItem
@@ -15,6 +18,8 @@ interface DocumentCardProps {
   onDownload: (doc: DocumentItem) => void
   onMove: (doc: DocumentItem) => void
   onDelete: (doc: DocumentItem) => void
+  staticView?: boolean
+  className?: string
 }
 
 export function DocumentCard({
@@ -25,86 +30,92 @@ export function DocumentCard({
   onDownload,
   onMove,
   onDelete,
+  staticView = false,
+  className,
 }: DocumentCardProps) {
-  const isPdf = document.fileType === 'PDF'
-
   return (
     <Card
-      onClick={() => onPreview(document)}
-      className="group cursor-pointer overflow-hidden transition-all hover:border-primary/50 hover:shadow-md"
-    >
-      <CardContent className="p-4 space-y-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={
-                isPdf
-                  ? 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary'
-                  : 'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent'
+      interactive={!staticView}
+      onClick={staticView ? undefined : () => onPreview(document)}
+      role={staticView ? undefined : 'button'}
+      tabIndex={staticView ? undefined : 0}
+      onKeyDown={
+        staticView
+          ? undefined
+          : (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onPreview(document)
               }
-            >
-              {isPdf ? <FileText className="h-5 w-5" /> : <FileImage className="h-5 w-5" />}
-            </div>
-            <div className="min-w-0">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onPreview(document)
-                }}
-                className="block w-full truncate text-left text-sm font-semibold text-foreground group-hover:text-primary transition-colors cursor-pointer"
-              >
-                {document.title}
-              </button>
-              <p className="truncate text-xs text-muted-foreground">{document.fileName}</p>
-            </div>
+            }
+      }
+      className={cn(
+        'group flex flex-col overflow-hidden text-left',
+        !staticView && 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+        className,
+      )}
+    >
+      {/* Thumbnail stage matching prototype document card */}
+      <div className="relative flex h-[156px] items-center justify-center bg-surface-2/60 p-4">
+        <DocThumb doc={document} size="md" className={THUMB_SIZES.md} />
+        <KindPill fileType={document.fileType} className="absolute bottom-2.5 left-3" />
+        {!staticView && (
+          <div
+            className="absolute right-2 top-2 opacity-90 sm:opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <DocumentActionsMenu
+              document={document}
+              onPreview={onPreview}
+              onRename={onRename}
+              onDownload={onDownload}
+              onMove={onMove}
+              onDelete={onDelete}
+            />
           </div>
+        )}
+      </div>
 
-          <DocumentActionsMenu
-            document={document}
-            onPreview={onPreview}
-            onRename={onRename}
-            onDownload={onDownload}
-            onMove={onMove}
-            onDelete={onDelete}
-          />
+      {/* Metadata footer */}
+      <div className="flex flex-1 flex-col gap-1.5 border-t border-line p-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="truncate text-[13.5px] font-semibold leading-5 text-ink group-hover:text-primary transition-colors">
+              {document.title}
+            </h3>
+            <p className="truncate text-[11.5px] text-ink-3">{document.fileName}</p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <CategoryBadge category={document.category} />
-          <Badge variant="secondary" className="text-[11px]">
-            {document.fileType}
-          </Badge>
+        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-3">
+          <CategoryDot category={document.category} />
+          <span className="truncate">{document.category}</span>
+          <span aria-hidden="true">·</span>
+          <span className="tnum shrink-0">{formatBytes(document.fileSizeBytes)}</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {document.expiryDate && (
-            <Badge variant="outline" className="text-[11px] text-amber-500 border-amber-500/30">
+            <Badge variant="warning" className="text-[10.5px]">
               Exp {formatDate(document.expiryDate)}
             </Badge>
           )}
-          {document.tags?.slice(0, 3).map((tag) => (
-            <TagBadge key={tag.id} name={tag.name} color={tag.color} showIcon />
+          {document.tags?.slice(0, 2).map((tag) => (
+            <TagBadge key={tag.id} name={tag.name} color={tag.color} />
           ))}
-          {document.tags && document.tags.length > 3 && (
-            <Badge variant="secondary" className="text-[11px]">
-              +{document.tags.length - 3}
-            </Badge>
+          {document.tags && document.tags.length > 2 && (
+            <span className="text-[11px] text-ink-3">+{document.tags.length - 2}</span>
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 truncate">
-            <Folder className="h-3.5 w-3.5 shrink-0" />
+        <div className="mt-auto flex items-center justify-between gap-2 pt-1.5 text-[11px] text-ink-4">
+          <span className="inline-flex items-center gap-1 truncate">
+            <Folder className="size-3 shrink-0" />
             <span className="truncate">{folderName || 'Unfiled'}</span>
           </span>
-          <div className="flex items-center gap-2 shrink-0">
-            <span>{formatBytes(document.fileSizeBytes)}</span>
-            <span>·</span>
-            <span className="inline-flex items-center gap-1">
-              <Calendar className="h-3 w-3" />
-              {formatDate(document.uploadDate)}
-            </span>
-          </div>
+          <span className="tnum shrink-0">{formatDate(document.uploadDate)}</span>
         </div>
-      </CardContent>
+      </div>
     </Card>
   )
 }

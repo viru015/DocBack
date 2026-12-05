@@ -130,3 +130,60 @@ export function resolveUniqueFileName(
   }
   return { fileName: `${base} (${counter})${ext}`, isDuplicate: true }
 }
+
+export function relTime(dateString?: string, nowMs = Date.now()): string {
+  if (!dateString) return 'recently'
+  const t = new Date(dateString).getTime()
+  if (Number.isNaN(t)) return 'recently'
+  const diff = nowMs - t
+  const m = Math.round(diff / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  if (h < 24) return `${h} ${h === 1 ? 'hour' : 'hours'} ago`
+  const d = Math.round(h / 24)
+  if (d === 1) return 'yesterday'
+  if (d < 7) return `${d} days ago`
+  return formatDate(dateString)
+}
+
+export function dayLabel(dateString: string, now = new Date()): string {
+  const d = new Date(dateString)
+  if (Number.isNaN(d.getTime())) return 'Unknown date'
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startToday - start) / 86400000)
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return d.toLocaleDateString('en-GB', { weekday: 'long' })
+  return formatDate(dateString)
+}
+
+export type DueTone = 'danger' | 'warning' | 'primary' | 'neutral'
+
+export function dueInfo(
+  dueAt: string,
+  now = new Date(),
+): { label: string; tone: DueTone; days: number } {
+  const due = new Date(dueAt)
+  if (Number.isNaN(due.getTime())) {
+    return { label: 'Unknown due date', tone: 'neutral', days: 0 }
+  }
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const startDue = new Date(due.getFullYear(), due.getMonth(), due.getDate()).getTime()
+  const days = Math.round((startDue - startToday) / 86400000)
+  const hh = String(due.getHours()).padStart(2, '0')
+  const mm = String(due.getMinutes()).padStart(2, '0')
+
+  if (days < 0) {
+    return {
+      label: days === -1 ? '1 day overdue' : `${-days} days overdue`,
+      tone: 'danger',
+      days,
+    }
+  }
+  if (days === 0) return { label: `Today, ${hh}:${mm}`, tone: 'warning', days }
+  if (days === 1) return { label: 'Tomorrow', tone: 'primary', days }
+  if (days <= 30) return { label: `In ${days} days`, tone: 'neutral', days }
+  return { label: formatDate(dueAt), tone: 'neutral', days }
+}

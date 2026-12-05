@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { FolderKanban, FolderPlus } from 'lucide-react'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FOLDER_COLOR_HEX } from '@/utils/visualTokens'
 import { FolderCard } from '@/components/common/FolderCard'
 import { PageHeader } from '@/components/common/PageHeader'
 import { SearchBar } from '@/components/common/SearchBar'
@@ -17,17 +18,19 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useAppState } from '@/hooks/useAppState'
+import { cn } from '@/lib/utils'
 import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { FolderItem } from '@/types'
+
+const FOLDER_COLORS: { id: FolderItem['color']; label: string }[] = [
+  { id: 'blue', label: 'Ocean Blue' },
+  { id: 'teal', label: 'Archive Teal' },
+  { id: 'indigo', label: 'Academic Indigo' },
+  { id: 'amber', label: 'Notice Amber' },
+  { id: 'slate', label: 'Neutral Slate' },
+]
 
 export function MyFoldersPage() {
   const navigate = useNavigate()
@@ -84,12 +87,14 @@ export function MyFoldersPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My Folders"
-        description="Organize your student files into clear semester, career, and administrative folders."
+        title="Folders"
+        description={`${folders.length} ${folders.length === 1 ? 'folder' : 'folders'} · ${unfiledCount} ${
+          unfiledCount === 1 ? 'unfiled document' : 'unfiled documents'
+        }`}
         actions={
           <Button type="button" onClick={() => setCreateOpen(true)}>
-            <FolderPlus className="h-4 w-4" />
-            Create Folder
+            <FolderPlus className="size-4" />
+            New folder
           </Button>
         }
       />
@@ -101,10 +106,15 @@ export function MyFoldersPage() {
           placeholder="Search folders..."
           className="w-full sm:max-w-xs"
         />
-        <p className="text-xs text-muted-foreground">
-          {folders.length} {folders.length === 1 ? 'folder' : 'folders'} ·{' '}
-          {unfiledCount} {unfiledCount === 1 ? 'unfiled document' : 'unfiled documents'}
-        </p>
+        {unfiledCount > 0 && (
+          <button
+            type="button"
+            onClick={() => navigate('/documents?folder=unfiled')}
+            className="text-left text-xs font-medium text-primary hover:underline cursor-pointer"
+          >
+            View {unfiledCount} unfiled {unfiledCount === 1 ? 'document' : 'documents'} →
+          </button>
+        )}
       </div>
 
       {filteredFolders.length === 0 ? (
@@ -118,8 +128,8 @@ export function MyFoldersPage() {
           }
           action={
             <Button type="button" onClick={() => setCreateOpen(true)}>
-              <FolderPlus className="h-4 w-4" />
-              Create Folder
+              <FolderPlus className="size-4" />
+              New folder
             </Button>
           }
         />
@@ -145,13 +155,13 @@ export function MyFoldersPage() {
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Create Folder</DialogTitle>
+            <DialogTitle>New folder</DialogTitle>
             <DialogDescription>
-              Add a dedicated folder to group related academic or personal documents.
+              Group related transcripts, IDs, or application documents together.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 py-1">
             <div className="space-y-1.5">
               <Label htmlFor="create-folder-name">Folder name</Label>
               <Input
@@ -163,7 +173,7 @@ export function MyFoldersPage() {
                   setFormError(null)
                 }}
               />
-              {formError && <p className="text-xs text-destructive">{formError}</p>}
+              {formError && <p className="text-xs text-danger">{formError}</p>}
             </div>
 
             <div className="space-y-1.5">
@@ -176,32 +186,39 @@ export function MyFoldersPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label>Accent color</Label>
-              <Select
-                value={folderColor}
-                onValueChange={(v) => setFolderColor(v as FolderItem['color'])}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="blue">Ocean Blue</SelectItem>
-                  <SelectItem value="teal">Vault Teal</SelectItem>
-                  <SelectItem value="indigo">Academic Indigo</SelectItem>
-                  <SelectItem value="amber">Notice Amber</SelectItem>
-                  <SelectItem value="slate">Neutral Slate</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="space-y-2">
+              <Label>Colour</Label>
+              <div className="flex flex-wrap gap-2.5">
+                {FOLDER_COLORS.map((c) => {
+                  const hex = FOLDER_COLOR_HEX[c.id]
+                  const selected = folderColor === c.id
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setFolderColor(c.id)}
+                      aria-label={c.label}
+                      title={c.label}
+                      className={cn(
+                        'flex size-7 items-center justify-center rounded-full transition-transform hover:scale-110 cursor-pointer',
+                        selected && 'ring-2 ring-ink ring-offset-2 ring-offset-surface',
+                      )}
+                      style={{ background: hex }}
+                    >
+                      {selected && <span className="size-2 rounded-full bg-white" />}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+            <Button type="button" variant="secondary" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
             <Button type="button" onClick={handleCreate}>
-              Create Folder
+              Create folder
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -211,12 +228,12 @@ export function MyFoldersPage() {
       <Dialog open={Boolean(renameTarget)} onOpenChange={(o) => !o && setRenameTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Rename Folder</DialogTitle>
+            <DialogTitle>Rename folder</DialogTitle>
             <DialogDescription>
-              Change the name of "{renameTarget?.name}".
+              Change the name of “{renameTarget?.name}”.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
+          <div className="space-y-2 py-1">
             <Label htmlFor="rename-folder-input">New folder name</Label>
             <Input
               id="rename-folder-input"
@@ -225,7 +242,7 @@ export function MyFoldersPage() {
             />
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
+            <Button type="button" variant="secondary" onClick={() => setRenameTarget(null)}>
               Cancel
             </Button>
             <Button
@@ -238,7 +255,7 @@ export function MyFoldersPage() {
                 }
               }}
             >
-              Save Name
+              Save name
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -250,7 +267,7 @@ export function MyFoldersPage() {
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title="Delete folder?"
         description={`Deleting "${deleteTarget?.name}" removes the folder only. Any documents inside will remain safe under Unfiled Root.`}
-        confirmLabel="Delete Folder"
+        confirmLabel="Delete folder"
         variant="destructive"
         onConfirm={() => {
           if (deleteTarget) {

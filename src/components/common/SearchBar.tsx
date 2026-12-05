@@ -19,23 +19,23 @@ export function SearchBar({
 }: SearchBarProps) {
   return (
     <div className={cn('relative flex items-center', className)}>
-      <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+      <Search className="pointer-events-none absolute left-3 size-4 text-ink-4" />
       <Input
         type="search"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
-        className="pl-9 pr-8"
+        className="h-9 pl-9 pr-8"
       />
       {value && (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Clear search"
-          className="absolute right-2.5 rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+          className="absolute right-2 flex size-6 items-center justify-center rounded-sm text-ink-4 hover:bg-surface-2 hover:text-ink cursor-pointer"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="size-3.5" />
         </button>
       )}
     </div>

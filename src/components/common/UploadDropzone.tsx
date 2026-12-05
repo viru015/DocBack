@@ -93,10 +93,10 @@ export function UploadDropzone({
           }
         }}
         className={cn(
-          'flex flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-8 text-center transition-colors cursor-pointer',
+          'flex flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-8 text-center transition-colors cursor-pointer',
           isDragging
-            ? 'border-primary bg-primary/10'
-            : 'border-border bg-muted/30 hover:border-primary/60 hover:bg-muted/50',
+            ? 'border-primary bg-primary-soft/50'
+            : 'border-line-strong bg-surface hover:border-primary/60 hover:bg-surface-2/50',
           disabled && 'pointer-events-none opacity-60',
         )}
       >

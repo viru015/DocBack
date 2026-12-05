@@ -2,17 +2,16 @@ import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
   CalendarClock,
-  CheckCircle2,
-  Circle,
+  Check,
   FileText,
   Pencil,
   Trash2,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import type { DocumentItem, ReminderItem } from '@/types'
-import { formatDateTime, getRelativeDueLabel, getReminderStatus } from '@/utils/formatters'
+import { dueInfo, formatDateTime, getReminderStatus } from '@/utils/formatters'
 import { cn } from '@/lib/utils'
 
 interface ReminderCardProps {
@@ -31,111 +30,106 @@ export function ReminderCard({
   onDelete,
 }: ReminderCardProps) {
   const status = getReminderStatus(reminder)
-  const relativeLabel = getRelativeDueLabel(reminder.dueAt, reminder.completed)
+  const due = dueInfo(reminder.dueAt)
+  const badgeVariant = reminder.completed
+    ? 'success'
+    : due.tone === 'danger'
+      ? 'destructive'
+      : due.tone === 'warning'
+        ? 'warning'
+        : due.tone === 'primary'
+          ? 'default'
+          : 'secondary'
 
   return (
     <Card
       className={cn(
-        'transition-colors',
-        status === 'overdue' && 'border-red-500/40',
-        status === 'completed' && 'opacity-75',
+        'flex items-start justify-between gap-3 p-4 transition-colors',
+        status === 'overdue' && 'border-danger/35',
+        status === 'completed' && 'opacity-70',
       )}
     >
-      <CardContent className="flex items-start justify-between gap-4 p-4">
-        <div className="flex items-start gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => onToggleComplete(reminder.id)}
-            aria-label={
-              reminder.completed ? 'Mark reminder as incomplete' : 'Mark reminder as completed'
-            }
-            className="mt-0.5 rounded-full text-muted-foreground hover:text-primary transition-colors cursor-pointer shrink-0"
-          >
-            {reminder.completed ? (
-              <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-            ) : (
-              <Circle className="h-5 w-5" />
-            )}
-          </button>
+      <div className="flex items-start gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={() => onToggleComplete(reminder.id)}
+          aria-label={
+            reminder.completed ? 'Mark reminder as incomplete' : 'Mark reminder as completed'
+          }
+          className={cn(
+            'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer',
+            reminder.completed
+              ? 'border-primary bg-primary text-primary-fg'
+              : 'border-line-strong hover:border-primary',
+          )}
+        >
+          {reminder.completed && <Check className="size-3" strokeWidth={2.5} />}
+        </button>
 
-          <div className="min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3
-                className={cn(
-                  'text-sm font-semibold text-foreground',
-                  reminder.completed && 'line-through text-muted-foreground',
-                )}
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              className={cn(
+                'text-[13.5px] font-medium text-ink',
+                reminder.completed && 'line-through text-ink-3',
+              )}
+            >
+              {reminder.title}
+            </h3>
+            <Badge variant="secondary" className="text-[11px]">
+              {reminder.type}
+            </Badge>
+            <Badge variant={badgeVariant} className="text-[11px]">
+              {status === 'overdue' && <AlertTriangle className="size-3" />}
+              {reminder.completed ? 'Completed' : due.label}
+            </Badge>
+          </div>
+
+          {reminder.notes && (
+            <p className="text-xs text-ink-3">{reminder.notes}</p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs text-ink-3">
+            <span className="inline-flex items-center gap-1">
+              <CalendarClock className="size-3.5" />
+              {formatDateTime(reminder.dueAt)}
+            </span>
+            {linkedDocument && (
+              <Link
+                to={`/documents/${linkedDocument.id}`}
+                className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
               >
-                {reminder.title}
-              </h3>
-              <Badge variant="secondary" className="text-[11px]">
-                {reminder.type}
-              </Badge>
-              {status === 'overdue' && (
-                <Badge variant="destructive" className="text-[11px]">
-                  <AlertTriangle className="h-3 w-3" />
-                  Overdue
-                </Badge>
-              )}
-              {status === 'upcoming' && (
-                <Badge variant="default" className="text-[11px]">
-                  Upcoming
-                </Badge>
-              )}
-              {status === 'completed' && (
-                <Badge variant="success" className="text-[11px]">
-                  Completed
-                </Badge>
-              )}
-            </div>
-
-            {reminder.notes && (
-              <p className="text-xs text-muted-foreground">{reminder.notes}</p>
+                <FileText className="size-3.5" />
+                {linkedDocument.title}
+              </Link>
             )}
-
-            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground pt-0.5">
-              <span className="inline-flex items-center gap-1">
-                <CalendarClock className="h-3.5 w-3.5" />
-                {formatDateTime(reminder.dueAt)} ({relativeLabel})
-              </span>
-              {linkedDocument && (
-                <Link
-                  to={`/documents/${linkedDocument.id}`}
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  {linkedDocument.title}
-                </Link>
-              )}
-            </div>
           </div>
         </div>
+      </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          {onEdit && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => onEdit(reminder)}
-              aria-label={`Edit reminder ${reminder.title}`}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <Pencil className="h-4 w-4" />
-            </Button>
-          )}
+      <div className="flex items-center gap-1 shrink-0">
+        {onEdit && (
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            onClick={() => onDelete(reminder.id)}
-            aria-label={`Delete reminder ${reminder.title}`}
-            className="text-muted-foreground hover:text-destructive"
+            onClick={() => onEdit(reminder)}
+            aria-label={`Edit reminder ${reminder.title}`}
           >
-            <Trash2 className="h-4 w-4" />
+            <Pencil className="size-4 text-ink-3" />
           </Button>
-        </div>
-      </CardContent>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          onClick={() => onDelete(reminder.id)}
+          aria-label={`Delete reminder ${reminder.title}`}
+          className="text-ink-3 hover:text-danger hover:bg-danger-soft"
+        >
+          <Trash2 className="size-4" />
+        </Button>
+      </div>
     </Card>
   )
 }

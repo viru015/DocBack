@@ -19,6 +19,7 @@ import type {
   ReminderItem,
   StudentProfile,
   TagItem,
+  ThemeDirection,
   ThemeMode,
 } from '@/types'
 import { CATEGORY_DESCRIPTIONS, DOCUMENT_CATEGORIES } from '@/utils/constants'
@@ -33,6 +34,7 @@ const DEFAULT_CATEGORY_ITEMS: CategoryItem[] = DOCUMENT_CATEGORIES.map((name) =>
 
 const STORAGE_KEYS = {
   THEME: 'docback_theme_v1',
+  DIRECTION: 'docback_direction_v1',
   AUTH: 'docback_demo_auth_v1',
   SIDEBAR_COLLAPSED: 'docback_sidebar_collapsed_v1',
   DOCUMENTS: 'docback_documents_v1',
@@ -72,11 +74,23 @@ function safeWriteJson<T>(key: string, value: T): void {
 export const storageService = {
   getTheme(): ThemeMode {
     const saved = window.localStorage.getItem(STORAGE_KEYS.THEME)
-    return saved === 'light' ? 'light' : 'dark'
+    return saved === 'dark' ? 'dark' : 'light'
   },
   setTheme(theme: ThemeMode): void {
     try {
       window.localStorage.setItem(STORAGE_KEYS.THEME, theme)
+    } catch {
+      // ignore
+    }
+  },
+  getDirection(): ThemeDirection {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.DIRECTION)
+    if (saved === 'graphite' || saved === 'sandstone') return saved
+    return 'archive'
+  },
+  setDirection(direction: ThemeDirection): void {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.DIRECTION, direction)
     } catch {
       // ignore
     }

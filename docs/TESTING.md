@@ -18,7 +18,7 @@ npm.cmd run build
 Uses `application-test.yml` (in-memory H2 in PostgreSQL mode, mocked `StorageService` and `JwtDecoder` for MockMvc, plus real ECDSA `ES256` JWKS tests in `SupabaseJwtValidationTest`):
 
 ```powershell
-$env:JAVA_HOME = "C:\Users\VIRU\.jdks\ms-21.0.13.0.2"
+# Ensure JAVA_HOME points to JDK 21+
 Push-Location backend
 .\mvnw.cmd clean verify
 Pop-Location

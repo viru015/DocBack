@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
 
 interface StatCardProps {
@@ -7,16 +7,17 @@ interface StatCardProps {
   value: string | number
   helper?: string
   icon: LucideIcon
-  tone?: 'primary' | 'accent' | 'warning' | 'neutral'
+  tone?: 'primary' | 'accent' | 'warning' | 'danger' | 'neutral'
   onClick?: () => void
   className?: string
 }
 
 const TONE_CLASSES: Record<NonNullable<StatCardProps['tone']>, string> = {
-  primary: 'bg-primary/15 text-primary border-primary/20',
-  accent: 'bg-accent/15 text-accent border-accent/20',
-  warning: 'bg-amber-500/15 text-amber-500 border-amber-500/20',
-  neutral: 'bg-secondary text-foreground border-border',
+  primary: 'bg-primary-soft text-on-soft',
+  accent: 'bg-success-soft text-success',
+  warning: 'bg-warning-soft text-warning',
+  danger: 'bg-danger-soft text-danger',
+  neutral: 'bg-surface-2 text-ink-2',
 }
 
 export function StatCard({
@@ -32,6 +33,7 @@ export function StatCard({
   return (
     <Card
       onClick={onClick}
+      interactive={interactive}
       role={interactive ? 'button' : undefined}
       tabIndex={interactive ? 0 : undefined}
       onKeyDown={
@@ -44,29 +46,23 @@ export function StatCard({
             }
           : undefined
       }
-      className={cn(
-        interactive &&
-          'cursor-pointer hover:border-primary/50 hover:bg-card/90 transition-all',
-        className,
-      )}
+      className={cn('p-4', className)}
     >
-      <CardContent className="flex items-start justify-between gap-4 p-5">
-        <div className="min-w-0 space-y-1">
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {label}
-          </p>
-          <p className="text-2xl font-bold tracking-tight text-foreground">{value}</p>
-          {helper && <p className="text-xs text-muted-foreground">{helper}</p>}
-        </div>
-        <div
+      <div className="flex items-start justify-between gap-2">
+        <span className="text-[12.5px] font-medium text-ink-3">{label}</span>
+        <span
           className={cn(
-            'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border',
+            'flex size-7 shrink-0 items-center justify-center rounded-sm',
             TONE_CLASSES[tone],
           )}
         >
-          <Icon className="h-5 w-5" />
-        </div>
-      </CardContent>
+          <Icon className="size-4" />
+        </span>
+      </div>
+      <div className="font-display tnum mt-2 text-[30px] leading-none tracking-tight text-ink">
+        {value}
+      </div>
+      {helper && <p className="mt-1.5 text-xs text-ink-3">{helper}</p>}
     </Card>
   )
 }

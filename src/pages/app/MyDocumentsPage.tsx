@@ -9,17 +9,20 @@ import {
   List,
   RefreshCw,
   Upload,
+  X,
 } from 'lucide-react'
 import { CategoryFilter } from '@/components/common/CategoryFilter'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
+import { DocThumb } from '@/components/common/DocThumb'
 import { DocumentCard } from '@/components/common/DocumentCard'
 import { DocumentTable } from '@/components/common/DocumentTable'
 import { EmptyState } from '@/components/common/EmptyState'
+import { FolderArt } from '@/components/common/FolderArt'
 import { LoadingState } from '@/components/common/LoadingState'
 import { PageHeader } from '@/components/common/PageHeader'
 import { SearchBar } from '@/components/common/SearchBar'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -39,8 +42,10 @@ import {
 } from '@/components/ui/select'
 import { useAppState } from '@/hooks/useAppState'
 import { useDebounce } from '@/hooks/useDebounce'
+import { cn } from '@/lib/utils'
 import type { DocumentCategory, DocumentItem, SortOption } from '@/types'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
+import { THUMB_SIZES } from '@/utils/visualTokens'
 
 export function MyDocumentsPage() {
   const navigate = useNavigate()
@@ -84,11 +89,9 @@ export function MyDocumentsPage() {
   const [sortBy, setSortBy] = useState<SortOption>({ field: 'date', direction: 'desc' })
   const [localSearch, setLocalSearch] = useState(globalSearch)
 
-  // Demo view states (loading / simulated error)
   const [isLoading, setIsLoading] = useState(false)
   const [simulatedError, setSimulatedError] = useState<string | null>(null)
 
-  // Action dialogs
   const [renameTarget, setRenameTarget] = useState<DocumentItem | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [moveTarget, setMoveTarget] = useState<DocumentItem | null>(null)
@@ -174,12 +177,20 @@ export function MyDocumentsPage() {
     setSearchParams(next, { replace: true })
   }
 
+  const clearAllFilters = () => {
+    setLocalSearch('')
+    setGlobalSearch('')
+    handleCategoryChange('All')
+    handleFolderChange('all')
+    handleTagChange('all')
+  }
+
   const handleSimulatedRefresh = () => {
     setSimulatedError(null)
     setIsLoading(true)
     window.setTimeout(() => {
       setIsLoading(false)
-    }, 450)
+    }, 400)
   }
 
   const activeFolderLabel =
@@ -194,46 +205,50 @@ export function MyDocumentsPage() {
       ? null
       : tags.find((t) => t.id === selectedTagId)?.name || 'Tag'
 
+  const hasFilters =
+    selectedCategory !== 'All' ||
+    selectedFolder !== 'all' ||
+    selectedTagId !== 'all' ||
+    localSearch.trim() !== ''
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
-        title="My Documents"
-        description="Search, filter, preview, and organize your student documents."
+        title="All documents"
+        description={`${filteredDocuments.length} ${
+          filteredDocuments.length === 1 ? 'document' : 'documents'
+        } · Search, filter, preview, and organize your student library.`}
         breadcrumb={
           <nav
             aria-label="Breadcrumb"
-            className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            className="flex items-center gap-1.5 text-xs text-ink-3"
           >
-            <Link to="/dashboard" className="hover:text-foreground">
-              Dashboard
+            <Link to="/dashboard" className="hover:text-ink">
+              Overview
             </Link>
-            <ChevronRight className="h-3.5 w-3.5" />
+            <ChevronRight className="size-3.5 text-ink-4" />
             <button
               type="button"
-              onClick={() => {
-                handleCategoryChange('All')
-                handleFolderChange('all')
-                handleTagChange('all')
-              }}
-              className="hover:text-foreground cursor-pointer"
+              onClick={clearAllFilters}
+              className="hover:text-ink cursor-pointer"
             >
-              My Documents
+              Documents
             </button>
             {activeFolderLabel && (
               <>
-                <ChevronRight className="h-3.5 w-3.5" />
-                <span className="font-medium text-foreground">{activeFolderLabel}</span>
+                <ChevronRight className="size-3.5 text-ink-4" />
+                <span className="font-medium text-ink">{activeFolderLabel}</span>
               </>
             )}
             {selectedCategory !== 'All' && (
               <>
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="size-3.5 text-ink-4" />
                 <span className="font-medium text-primary">{selectedCategory}</span>
               </>
             )}
             {activeTagLabel && (
               <>
-                <ChevronRight className="h-3.5 w-3.5" />
+                <ChevronRight className="size-3.5 text-ink-4" />
                 <span className="font-medium text-primary">#{activeTagLabel}</span>
               </>
             )}
@@ -243,155 +258,213 @@ export function MyDocumentsPage() {
           <>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={handleSimulatedRefresh}
               title="Refresh library view"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className="size-4" />
               Refresh
             </Button>
             <Button asChild>
               <Link to="/upload">
-                <Upload className="h-4 w-4" />
-                Upload Document
+                <Upload className="size-4" />
+                Upload document
               </Link>
             </Button>
           </>
         }
       />
 
-      {/* Filter & toolbar */}
-      <Card>
-        <CardContent className="p-4 space-y-4">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <SearchBar
-              value={localSearch}
-              onChange={(val) => {
-                setLocalSearch(val)
-                setGlobalSearch(val)
+      {/* Filter toolbar */}
+      <Card className="p-4 space-y-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <SearchBar
+            value={localSearch}
+            onChange={(val) => {
+              setLocalSearch(val)
+              setGlobalSearch(val)
+            }}
+            placeholder="Filter by title, filename, folder, category, or tag..."
+            className="w-full lg:max-w-sm"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={selectedFolder} onValueChange={handleFolderChange}>
+              <SelectTrigger className="h-9 w-[170px]" aria-label="Filter by folder">
+                <SelectValue placeholder="All Folders" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Folders</SelectItem>
+                <SelectItem value="unfiled">Unfiled Root</SelectItem>
+                {folders.map((folder) => (
+                  <SelectItem key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select value={selectedTagId} onValueChange={handleTagChange}>
+              <SelectTrigger className="h-9 w-[155px]" aria-label="Filter by tag">
+                <SelectValue placeholder="All Tags" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Tags</SelectItem>
+                {tags.map((tag) => (
+                  <SelectItem key={tag.id} value={tag.id}>
+                    {tag.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={`${sortBy.field}-${sortBy.direction}`}
+              onValueChange={(value) => {
+                const [field, direction] = value.split('-') as [
+                  SortOption['field'],
+                  SortOption['direction'],
+                ]
+                setSortBy({ field, direction })
               }}
-              placeholder="Filter by title, filename, folder, or category..."
-              className="w-full lg:max-w-sm"
-            />
+            >
+              <SelectTrigger className="h-9 w-[170px]" aria-label="Sort documents">
+                <div className="flex items-center gap-1.5">
+                  <ArrowUpDown className="size-3.5 text-ink-3" />
+                  <SelectValue placeholder="Sort by" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="date-desc">Newest first</SelectItem>
+                <SelectItem value="date-asc">Oldest first</SelectItem>
+                <SelectItem value="name-asc">Name (A–Z)</SelectItem>
+                <SelectItem value="name-desc">Name (Z–A)</SelectItem>
+                <SelectItem value="size-desc">Largest size</SelectItem>
+                <SelectItem value="size-asc">Smallest size</SelectItem>
+              </SelectContent>
+            </Select>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Folder filter */}
-              <Select value={selectedFolder} onValueChange={handleFolderChange}>
-                <SelectTrigger className="w-[175px]" aria-label="Filter by folder">
-                  <SelectValue placeholder="All Folders" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Folders</SelectItem>
-                  <SelectItem value="unfiled">Unfiled Root</SelectItem>
-                  {folders.map((folder) => (
-                    <SelectItem key={folder.id} value={folder.id}>
-                      {folder.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Tag filter */}
-              <Select value={selectedTagId} onValueChange={handleTagChange}>
-                <SelectTrigger className="w-[165px]" aria-label="Filter by tag">
-                  <SelectValue placeholder="All Tags" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Tags</SelectItem>
-                  {tags.map((tag) => (
-                    <SelectItem key={tag.id} value={tag.id}>
-                      {tag.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* Sort selector */}
-              <Select
-                value={`${sortBy.field}-${sortBy.direction}`}
-                onValueChange={(value) => {
-                  const [field, direction] = value.split('-') as [
-                    SortOption['field'],
-                    SortOption['direction'],
-                  ]
-                  setSortBy({ field, direction })
-                }}
+            {/* Segmented grid / list toggle */}
+            <div
+              className="inline-flex rounded-md bg-surface-2 p-0.5"
+              role="group"
+              aria-label="View mode"
+            >
+              <button
+                type="button"
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => setViewMode('grid')}
+                aria-label="Grid view"
+                title="Grid view"
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-sm transition-colors cursor-pointer',
+                  viewMode === 'grid'
+                    ? 'bg-surface text-ink shadow-card'
+                    : 'text-ink-3 hover:text-ink',
+                )}
               >
-                <SelectTrigger className="w-[175px]" aria-label="Sort documents">
-                  <div className="flex items-center gap-1.5">
-                    <ArrowUpDown className="h-3.5 w-3.5 text-muted-foreground" />
-                    <SelectValue placeholder="Sort by" />
-                  </div>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="date-desc">Newest first</SelectItem>
-                  <SelectItem value="date-asc">Oldest first</SelectItem>
-                  <SelectItem value="name-asc">Name (A–Z)</SelectItem>
-                  <SelectItem value="name-desc">Name (Z–A)</SelectItem>
-                  <SelectItem value="size-desc">Largest size</SelectItem>
-                  <SelectItem value="size-asc">Smallest size</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {/* View toggle */}
-              <div
-                className="inline-flex rounded-lg border border-border bg-background/60 p-0.5"
-                role="group"
-                aria-label="View mode"
+                <LayoutGrid className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                aria-label="List view"
+                title="List view"
+                className={cn(
+                  'inline-flex h-8 w-8 items-center justify-center rounded-sm transition-colors cursor-pointer',
+                  viewMode === 'list'
+                    ? 'bg-surface text-ink shadow-card'
+                    : 'text-ink-3 hover:text-ink',
+                )}
               >
-                <Button
-                  type="button"
-                  variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
-                  size="icon-sm"
-                  onClick={() => setViewMode('grid')}
-                  aria-label="Grid view"
-                  title="Grid view"
-                >
-                  <LayoutGrid className="h-4 w-4" />
-                </Button>
-                <Button
-                  type="button"
-                  variant={viewMode === 'list' ? 'secondary' : 'ghost'}
-                  size="icon-sm"
-                  onClick={() => setViewMode('list')}
-                  aria-label="List view"
-                  title="List view"
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
+                <List className="size-4" />
+              </button>
             </div>
           </div>
+        </div>
 
-          <CategoryFilter
-            selected={selectedCategory}
-            onSelect={handleCategoryChange}
-            counts={categoryCounts}
-            categories={categoryNames}
-          />
-        </CardContent>
+        <CategoryFilter
+          selected={selectedCategory}
+          onSelect={handleCategoryChange}
+          counts={categoryCounts}
+          categories={categoryNames}
+        />
+
+        {hasFilters && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
+            {selectedCategory !== 'All' && (
+              <button
+                type="button"
+                onClick={() => handleCategoryChange('All')}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-ink-2 hover:text-ink cursor-pointer"
+              >
+                Category: {selectedCategory}
+                <X className="size-3" />
+              </button>
+            )}
+            {activeFolderLabel && (
+              <button
+                type="button"
+                onClick={() => handleFolderChange('all')}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-ink-2 hover:text-ink cursor-pointer"
+              >
+                Folder: {activeFolderLabel}
+                <X className="size-3" />
+              </button>
+            )}
+            {activeTagLabel && (
+              <button
+                type="button"
+                onClick={() => handleTagChange('all')}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-ink-2 hover:text-ink cursor-pointer"
+              >
+                Tag: #{activeTagLabel}
+                <X className="size-3" />
+              </button>
+            )}
+            {localSearch.trim() !== '' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalSearch('')
+                  setGlobalSearch('')
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-2 px-2.5 text-xs font-medium text-ink-2 hover:text-ink cursor-pointer"
+              >
+                Search: “{localSearch.trim()}”
+                <X className="size-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="ml-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+            >
+              Clear all
+            </button>
+          </div>
+        )}
       </Card>
 
-      {/* Main library body: loading / error / empty / results */}
+      {/* Main library body */}
       {isLoading ? (
         <LoadingState label="Refreshing document library..." rows={4} />
       ) : simulatedError ? (
-        <Card className="border-destructive/40">
-          <CardContent className="flex flex-col items-center justify-center gap-3 py-10 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-destructive/15 text-destructive">
-              <AlertTriangle className="h-5 w-5" />
-            </div>
+        <Card className="border-danger/35 p-8">
+          <div className="flex flex-col items-center justify-center gap-3 text-center">
+            <span className="flex size-11 items-center justify-center rounded-full bg-danger-soft text-danger">
+              <AlertTriangle className="size-5" />
+            </span>
             <div className="space-y-1">
-              <h3 className="text-base font-semibold text-foreground">
-                Unable to load document list
-              </h3>
-              <p className="text-sm text-muted-foreground">{simulatedError}</p>
+              <h3 className="text-base font-semibold text-ink">Unable to load document list</h3>
+              <p className="text-sm text-ink-3">{simulatedError}</p>
             </div>
             <Button type="button" onClick={handleSimulatedRefresh}>
               Retry
             </Button>
-          </CardContent>
+          </div>
         </Card>
       ) : filteredDocuments.length === 0 ? (
         <EmptyState
@@ -404,32 +477,19 @@ export function MyDocumentsPage() {
           }
           action={
             <>
-              {(selectedCategory !== 'All' ||
-                selectedFolder !== 'all' ||
-                selectedTagId !== 'all' ||
-                localSearch.trim() !== '') && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setLocalSearch('')
-                    setGlobalSearch('')
-                    handleCategoryChange('All')
-                    handleFolderChange('all')
-                    handleTagChange('all')
-                  }}
-                >
+              {hasFilters && (
+                <Button type="button" variant="secondary" onClick={clearAllFilters}>
                   Clear filters
                 </Button>
               )}
               <Button asChild>
-                <Link to="/upload">Upload Document</Link>
+                <Link to="/upload">Upload document</Link>
               </Button>
             </>
           }
         />
       ) : viewMode === 'grid' ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {filteredDocuments.map((doc) => (
             <DocumentCard
               key={doc.id}
@@ -467,9 +527,9 @@ export function MyDocumentsPage() {
         />
       )}
 
-      {/* Utility bar for verifying error and loading states cleanly */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground pt-1">
-        <span>
+      {/* Footer count & utility check */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-ink-3">
+        <span className="tnum">
           Showing {filteredDocuments.length} of {documents.length} documents
         </span>
         <button
@@ -479,7 +539,7 @@ export function MyDocumentsPage() {
               'Simulated network interruption while fetching documents (preview check).',
             )
           }
-          className="hover:text-foreground underline underline-offset-2 cursor-pointer"
+          className="hover:text-ink underline underline-offset-2 cursor-pointer"
         >
           Test error state
         </button>
@@ -489,21 +549,26 @@ export function MyDocumentsPage() {
       <Dialog open={Boolean(renameTarget)} onOpenChange={(o) => !o && setRenameTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Rename Document</DialogTitle>
+            <DialogTitle>Rename document</DialogTitle>
             <DialogDescription>
               Update the display title for {renameTarget?.fileName}.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label htmlFor="rename-doc-input">Document title</Label>
-            <Input
-              id="rename-doc-input"
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-            />
-          </div>
+          {renameTarget && (
+            <div className="flex items-center gap-3 py-1">
+              <DocThumb doc={renameTarget} size="sm" className={THUMB_SIZES.sm} />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Label htmlFor="rename-doc-input">Document title</Label>
+                <Input
+                  id="rename-doc-input"
+                  value={renameValue}
+                  onChange={(e) => setRenameValue(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setRenameTarget(null)}>
+            <Button type="button" variant="secondary" onClick={() => setRenameTarget(null)}>
               Cancel
             </Button>
             <Button
@@ -516,39 +581,73 @@ export function MyDocumentsPage() {
                 }
               }}
             >
-              Save Title
+              Save title
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Move Document Dialog */}
+      {/* Move Document Dialog with visual FolderArt picker */}
       <Dialog open={Boolean(moveTarget)} onOpenChange={(o) => !o && setMoveTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Move to Folder</DialogTitle>
+            <DialogTitle>Move to folder</DialogTitle>
             <DialogDescription>
-              Choose a destination folder for "{moveTarget?.title}".
+              Choose a destination folder for “{moveTarget?.title}”.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2 py-2">
-            <Label>Destination folder</Label>
-            <Select value={moveFolderId} onValueChange={setMoveFolderId}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select folder" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Unfiled Root</SelectItem>
-                {folders.map((folder) => (
-                  <SelectItem key={folder.id} value={folder.id}>
+          <ul className="max-h-[45vh] space-y-1.5 overflow-y-auto py-1">
+            <li>
+              <button
+                type="button"
+                onClick={() => setMoveFolderId('none')}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors cursor-pointer',
+                  moveFolderId === 'none'
+                    ? 'border-primary bg-primary-soft/60'
+                    : 'border-line hover:bg-surface-2',
+                )}
+              >
+                <FolderArt color="slate" size={32} />
+                <span className="flex-1 text-[13.5px] font-medium text-ink">
+                  Unfiled Root
+                </span>
+                {moveTarget?.folderId === null && (
+                  <span className="text-xs text-ink-3">Current</span>
+                )}
+                {moveFolderId === 'none' && (
+                  <span className="size-2 rounded-full bg-primary" />
+                )}
+              </button>
+            </li>
+            {folders.map((folder) => (
+              <li key={folder.id}>
+                <button
+                  type="button"
+                  onClick={() => setMoveFolderId(folder.id)}
+                  className={cn(
+                    'flex w-full items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors cursor-pointer',
+                    moveFolderId === folder.id
+                      ? 'border-primary bg-primary-soft/60'
+                      : 'border-line hover:bg-surface-2',
+                  )}
+                >
+                  <FolderArt color={folder.color} size={32} />
+                  <span className="flex-1 text-[13.5px] font-medium text-ink">
                     {folder.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                  </span>
+                  {moveTarget?.folderId === folder.id && (
+                    <span className="text-xs text-ink-3">Current</span>
+                  )}
+                  {moveFolderId === folder.id && (
+                    <span className="size-2 rounded-full bg-primary" />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setMoveTarget(null)}>
+            <Button type="button" variant="secondary" onClick={() => setMoveTarget(null)}>
               Cancel
             </Button>
             <Button
@@ -560,7 +659,7 @@ export function MyDocumentsPage() {
                 }
               }}
             >
-              Move Document
+              Move document
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -571,7 +670,7 @@ export function MyDocumentsPage() {
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
         title="Delete document?"
-        description={`Are you sure you want to remove "${deleteTarget?.title}" from your local demo library?`}
+        description={`Are you sure you want to remove "${deleteTarget?.title}"?`}
         confirmLabel="Delete"
         variant="destructive"
         onConfirm={() => {

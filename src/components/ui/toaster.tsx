@@ -10,7 +10,7 @@ export function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="fixed right-4 bottom-4 z-[60] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2"
+      className="pointer-events-none fixed inset-x-4 bottom-[84px] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-[360px]"
     >
       {toasts.map((toast) => {
         const Icon =
@@ -20,39 +20,42 @@ export function Toaster() {
               ? AlertTriangle
               : Info
 
+        const toneCircle =
+          toast.variant === 'success'
+            ? 'bg-success-soft text-success'
+            : toast.variant === 'warning'
+              ? 'bg-warning-soft text-warning'
+              : toast.variant === 'destructive'
+                ? 'bg-danger-soft text-danger'
+                : 'bg-primary-soft text-on-soft'
+
         return (
           <div
             key={toast.id}
-            className={cn(
-              'flex items-start gap-3 rounded-xl border bg-card p-3.5 text-card-foreground shadow-lg transition-all',
-              toast.variant === 'success' && 'border-emerald-500/40',
-              toast.variant === 'warning' && 'border-amber-500/40',
-              toast.variant === 'destructive' && 'border-red-500/40',
-              toast.variant === 'default' && 'border-border',
-            )}
+            role="status"
+            className="anim-slide-up pointer-events-auto flex items-start gap-3 rounded-md border border-line bg-surface p-3 text-ink shadow-pop"
           >
-            <Icon
+            <span
               className={cn(
-                'mt-0.5 h-4 w-4 shrink-0',
-                toast.variant === 'success' && 'text-emerald-500',
-                toast.variant === 'warning' && 'text-amber-500',
-                toast.variant === 'destructive' && 'text-red-500',
-                toast.variant === 'default' && 'text-primary',
+                'mt-px flex size-6 shrink-0 items-center justify-center rounded-full',
+                toneCircle,
               )}
-            />
+            >
+              <Icon className="h-3.5 w-3.5" />
+            </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium">{toast.title}</p>
+              <p className="text-[13px] font-medium text-ink">{toast.title}</p>
               {toast.description && (
-                <p className="mt-0.5 text-xs text-muted-foreground">{toast.description}</p>
+                <p className="mt-0.5 text-xs leading-[18px] text-ink-3">{toast.description}</p>
               )}
             </div>
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+              className="rounded p-0.5 text-ink-4 hover:bg-surface-2 hover:text-ink cursor-pointer"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         )

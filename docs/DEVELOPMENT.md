@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - **Node.js** 20+ (verified on v26.14.0) and **npm**
-- **Java 21 LTS** (verified on Microsoft OpenJDK 21.0.13.0.2; Maven Wrapper `backend/mvnw.cmd` downloads Maven 3.9.9 automatically)
+- **Java 21 LTS** (verified on OpenJDK 21; Maven Wrapper `backend/mvnw.cmd` downloads Maven 3.9.9 automatically)
 - **Docker Desktop** with **WSL 2** (for local Supabase PostgreSQL, Auth, and Storage)
 
 ## 1. Start Local Supabase
@@ -25,7 +25,9 @@ npx.cmd supabase gen types typescript --local > src/types/supabase.ts
 Copy `backend/.env.example` values into your shell session (never commit `.env` files):
 
 ```powershell
-$env:JAVA_HOME = "C:\Users\VIRU\.jdks\ms-21.0.13.0.2"
+# Set JAVA_HOME to your JDK 21 installation path (if not already set globally)
+# macOS/Linux: export JAVA_HOME="/path/to/jdk-21"
+# PowerShell:  $env:JAVA_HOME = "<path-to-jdk-21>"
 $env:DB_URL = "jdbc:postgresql://127.0.0.1:54322/postgres"
 $env:DB_USER = "postgres"
 $env:DB_PASSWORD = "<local-db-password>"

@@ -4,26 +4,34 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 cursor-pointer [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap font-medium transition-[background-color,border-color,box-shadow,transform,opacity,color] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 cursor-pointer [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs',
-        accent: 'bg-accent text-accent-foreground hover:bg-accent/90 shadow-xs',
-        destructive:
-          'bg-destructive text-destructive-foreground hover:bg-destructive/90 shadow-xs',
+        default:
+          'bg-primary text-primary-fg hover:bg-primary-hover shadow-[0_1px_2px_var(--sh-b)]',
+        primary:
+          'bg-primary text-primary-fg hover:bg-primary-hover shadow-[0_1px_2px_var(--sh-b)]',
+        soft: 'bg-primary-soft text-on-soft hover:bg-primary-soft/75',
+        accent: 'bg-primary-soft text-on-soft hover:bg-primary-soft/75',
+        destructive: 'bg-danger text-white hover:bg-danger/90 shadow-xs',
+        'danger-ghost': 'text-danger hover:bg-danger-soft',
         outline:
-          'border border-border bg-transparent text-foreground hover:bg-secondary hover:text-foreground',
-        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-        ghost: 'text-foreground hover:bg-secondary hover:text-foreground',
-        link: 'text-primary underline-offset-4 hover:underline',
+          'bg-surface text-ink border border-line hover:bg-surface-2 hover:border-line-strong shadow-[0_1px_2px_var(--sh-a)]',
+        secondary:
+          'bg-surface text-ink border border-line hover:bg-surface-2 hover:border-line-strong shadow-[0_1px_2px_var(--sh-a)]',
+        ghost: 'text-ink-2 hover:bg-surface-2 hover:text-ink',
+        link: 'text-primary underline-offset-4 hover:underline px-0 h-auto',
+        inverse: 'bg-ink text-canvas hover:bg-ink/90',
       },
       size: {
-        default: 'h-9 px-4 py-2',
-        sm: 'h-8 rounded-md px-3 text-xs',
-        lg: 'h-10 rounded-lg px-5 text-sm',
-        icon: 'h-9 w-9',
-        'icon-sm': 'h-8 w-8',
+        default: 'h-9 px-3.5 text-sm rounded-md',
+        md: 'h-9 px-3.5 text-sm rounded-md',
+        sm: 'h-8 px-3 text-[13px] gap-1.5 rounded-sm',
+        lg: 'h-11 px-5 text-[15px] gap-2 rounded-md',
+        icon: 'h-9 w-9 rounded-md',
+        'icon-sm': 'h-8 w-8 rounded-sm',
+        'icon-lg': 'h-11 w-11 rounded-md',
       },
     },
     defaultVariants: {

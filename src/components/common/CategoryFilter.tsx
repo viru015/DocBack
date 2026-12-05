@@ -31,18 +31,18 @@ export function CategoryFilter({
             type="button"
             onClick={() => onSelect(item)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+              'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors cursor-pointer',
               active
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-card text-muted-foreground hover:bg-secondary hover:text-foreground',
+                ? 'border-primary bg-primary-soft text-on-soft'
+                : 'border-line bg-surface text-ink-2 hover:bg-surface-2 hover:text-ink',
             )}
           >
             <span>{item}</span>
             {typeof count === 'number' && (
               <span
                 className={cn(
-                  'rounded px-1.5 py-0.2 text-[11px]',
-                  active ? 'bg-white/20 text-white' : 'bg-secondary text-muted-foreground',
+                  'tnum rounded-full px-1.5 py-0.2 text-[11px]',
+                  active ? 'bg-primary/15 text-on-soft' : 'bg-surface-2 text-ink-3',
                 )}
               >
                 {count}

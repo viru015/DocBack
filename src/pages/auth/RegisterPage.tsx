@@ -1,24 +1,21 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
-import { AlertCircle, CheckCircle2, Eye, EyeOff, UserPlus } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail, User, UserPlus } from 'lucide-react'
 import { GoogleOAuthButton } from '@/components/auth/GoogleOAuthButton'
-import { AuthLayout } from '@/components/layout/AuthLayout'
+import { AuthLayout, Divider, PasswordStrength } from '@/components/layout/AuthLayout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { useAppState } from '@/hooks/useAppState'
 
 const registerSchema = z
   .object({
     fullName: z.string().min(2, 'Please enter your full name.'),
     email: z.string().email('Please enter a valid email address.'),
-    password: z
-      .string()
-      .min(8, 'Password must be at least 8 characters long.'),
+    password: z.string().min(8, 'Password must be at least 8 characters long.'),
     confirmPassword: z.string().min(1, 'Please confirm your password.'),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -42,6 +39,7 @@ export function RegisterPage() {
 
   const {
     register,
+    control,
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<RegisterFormValues>({
@@ -53,6 +51,8 @@ export function RegisterPage() {
       confirmPassword: '',
     },
   })
+
+  const watchedPassword = useWatch({ control, name: 'password' }) ?? ''
 
   const onSubmit = async (values: RegisterFormValues) => {
     setGoogleNotice(null)
@@ -71,7 +71,9 @@ export function RegisterPage() {
         }
       } catch (err) {
         setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to create account. Please try again.',
+          err instanceof Error
+            ? err.message
+            : 'Unable to create account. Please try again.',
         )
       }
       return
@@ -90,7 +92,7 @@ export function RegisterPage() {
 
     if (!isApiMode) {
       setGoogleNotice(
-        'Google OAuth requires API mode (VITE_DATA_MODE=api). Use Demo sign-up above.',
+        'Google OAuth requires API mode (VITE_DATA_MODE=api). Use email sign-up below.',
       )
       return
     }
@@ -103,103 +105,144 @@ export function RegisterPage() {
       setIsGoogleLoading(false)
       setSuccessMessage(null)
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to start Google sign-up. Please try again.',
+        err instanceof Error
+          ? err.message
+          : 'Unable to start Google sign-up. Please try again.',
       )
     }
   }
 
   return (
     <AuthLayout
-      title="Create your DocBack account"
-      subtitle="Organize your academic records, certificates, and deadlines in one place."
+      title="Create your account"
+      subtitle="Free for students. Set up takes under a minute."
+      footer={
+        <>
+          Already have an account?{' '}
+          <Link to="/login" className="font-medium text-primary hover:underline">
+            Sign in
+          </Link>
+        </>
+      }
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <GoogleOAuthButton
+        label="Sign up with Google"
+        isLoading={isGoogleLoading}
+        disabled={isSubmitting}
+        onClick={() => void handleGoogleSignUp()}
+      />
+
+      <Divider>or with your email</Divider>
+
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
         {successMessage && (
-          <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-500">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-md border border-success/30 bg-success-soft p-3 text-xs text-success">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
             <span>{successMessage}</span>
           </div>
         )}
 
         {errorMessage && (
-          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger-soft p-3 text-xs text-danger">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
         {googleNotice && (
-          <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/10 p-3 text-xs text-primary">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-md border border-primary/25 bg-primary-soft p-3 text-xs text-on-soft">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{googleNotice}</span>
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-name">Full name</Label>
-          <Input
-            id="reg-name"
-            type="text"
-            placeholder="e.g. Aarav Mehta"
-            {...register('fullName')}
-          />
-          {errors.fullName && (
-            <p className="text-xs text-destructive">{errors.fullName.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-email">Email address</Label>
-          <Input
-            id="reg-email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@university.edu"
-            {...register('email')}
-          />
-          {errors.email && (
-            <p className="text-xs text-destructive">{errors.email.message}</p>
-          )}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-password">Password</Label>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="reg-name" className="text-[13px] font-medium text-ink-2">
+            Full name
+          </Label>
           <div className="relative">
+            <User className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
             <Input
-              id="reg-password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              placeholder="Minimum 8 characters"
-              className="pr-10"
-              {...register('password')}
+              id="reg-name"
+              type="text"
+              autoComplete="name"
+              placeholder="e.g. Aarav Mehta"
+              className="pl-9"
+              aria-invalid={errors.fullName ? true : undefined}
+              {...register('fullName')}
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
-            >
-              {showPassword ? (
-                <EyeOff className="h-4 w-4" />
-              ) : (
-                <Eye className="h-4 w-4" />
-              )}
-            </button>
           </div>
-          {errors.password && (
-            <p className="text-xs text-destructive">{errors.password.message}</p>
+          {errors.fullName && (
+            <p className="text-xs text-danger">{errors.fullName.message}</p>
           )}
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="reg-confirm">Confirm password</Label>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="reg-email" className="text-[13px] font-medium text-ink-2">
+            Email
+          </Label>
           <div className="relative">
+            <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
+            <Input
+              id="reg-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@university.edu"
+              className="pl-9"
+              aria-invalid={errors.email ? true : undefined}
+              {...register('email')}
+            />
+          </div>
+          {errors.email && (
+            <p className="text-xs text-danger">{errors.email.message}</p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="reg-password" className="text-[13px] font-medium text-ink-2">
+              Password
+            </Label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
+              <Input
+                id="reg-password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                className="pl-9 pr-10"
+                aria-invalid={errors.password ? true : undefined}
+                {...register('password')}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-sm text-ink-4 hover:bg-surface-2 hover:text-ink-2 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+            {errors.password && (
+              <p className="text-xs text-danger">{errors.password.message}</p>
+            )}
+          </div>
+          <PasswordStrength value={watchedPassword} />
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="reg-confirm" className="text-[13px] font-medium text-ink-2">
+            Confirm password
+          </Label>
+          <div className="relative">
+            <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
             <Input
               id="reg-confirm"
               type={showConfirmPassword ? 'text' : 'password'}
               autoComplete="new-password"
               placeholder="Re-enter your password"
-              className="pr-10"
+              className="pl-9 pr-10"
+              aria-invalid={errors.confirmPassword ? true : undefined}
               {...register('confirmPassword')}
             />
             <button
@@ -208,49 +251,33 @@ export function RegisterPage() {
               aria-label={
                 showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
               }
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-sm text-ink-4 hover:bg-surface-2 hover:text-ink-2 cursor-pointer"
             >
               {showConfirmPassword ? (
-                <EyeOff className="h-4 w-4" />
+                <EyeOff className="size-4" />
               ) : (
-                <Eye className="h-4 w-4" />
+                <Eye className="size-4" />
               )}
             </button>
           </div>
           {errors.confirmPassword && (
-            <p className="text-xs text-destructive">{errors.confirmPassword.message}</p>
+            <p className="text-xs text-danger">{errors.confirmPassword.message}</p>
           )}
         </div>
 
-        <Button type="submit" className="w-full" disabled={isSubmitting || isGoogleLoading}>
-          <UserPlus className="h-4 w-4" />
+        <Button
+          type="submit"
+          size="lg"
+          className="mt-1 w-full"
+          disabled={isSubmitting || isGoogleLoading}
+        >
+          <UserPlus className="size-4" />
           {isSubmitting
             ? 'Creating account...'
             : isApiMode
-              ? 'Create Account'
-              : 'Create Account (Demo Mode)'}
+              ? 'Create account'
+              : 'Create account (Preview Mode)'}
         </Button>
-
-        <div className="relative py-1">
-          <Separator />
-          <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-card px-2 text-xs text-muted-foreground">
-            or sign up with
-          </span>
-        </div>
-
-        <GoogleOAuthButton
-          label="Sign up with Google"
-          isLoading={isGoogleLoading}
-          disabled={isSubmitting}
-          onClick={() => void handleGoogleSignUp()}
-        />
-
-        <p className="text-center text-xs text-muted-foreground pt-1">
-          Already have an account?{' '}
-          <Link to="/login" className="font-medium text-primary hover:underline">
-            Sign in
-          </Link>
-        </p>
       </form>
     </AuthLayout>
   )

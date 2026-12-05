@@ -1,9 +1,18 @@
-import { Archive, CheckCircle2, Download, RotateCcw, Trash2 } from 'lucide-react'
+import {
+  CheckCircle2,
+  DatabaseBackup,
+  Download,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  TriangleAlert,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import type { BackupRecord } from '@/types'
 import { formatBytes, formatDateTime } from '@/utils/formatters'
+import { cn } from '@/lib/utils'
 
 interface BackupCardProps {
   backup: BackupRecord
@@ -36,28 +45,46 @@ export function BackupCard({
     backup.status !== 'Validated (Ready)'
 
   return (
-    <Card>
-      <CardContent className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:justify-between">
+    <Card className="p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
-            <Archive className="h-5 w-5" />
-          </div>
+          <span
+            className={cn(
+              'flex size-10 shrink-0 items-center justify-center rounded-md',
+              isFailed
+                ? 'bg-danger-soft text-danger'
+                : isProcessing
+                  ? 'bg-primary-soft text-on-soft'
+                  : 'bg-success-soft text-success',
+            )}
+          >
+            {isProcessing ? (
+              <Loader2 className="size-5 animate-spin" />
+            ) : isFailed ? (
+              <TriangleAlert className="size-5" />
+            ) : (
+              <DatabaseBackup className="size-5" />
+            )}
+          </span>
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate text-sm font-semibold text-foreground">{backup.name}</h3>
+              <h3 className="truncate text-[13.5px] font-medium text-ink">{backup.name}</h3>
               <Badge
-                variant={isFailed ? 'destructive' : isPositiveStatus ? 'accent' : 'warning'}
+                variant={isFailed ? 'destructive' : isPositiveStatus ? 'success' : 'warning'}
+                dot
                 className="text-[11px]"
               >
                 {backup.status}
               </Badge>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Created {formatDateTime(backup.createdAt)} · {backup.documentCount} documents ·{' '}
-              {backup.folderCount} folders · {formatBytes(backup.totalSizeBytes)}
+            <p className="tnum text-xs text-ink-3">
+              Created {formatDateTime(backup.createdAt)} · {backup.documentCount}{' '}
+              {backup.documentCount === 1 ? 'document' : 'documents'} ·{' '}
+              {backup.folderCount} {backup.folderCount === 1 ? 'folder' : 'folders'} ·{' '}
+              {formatBytes(backup.totalSizeBytes)}
             </p>
             {backup.errorMessage && (
-              <p className="text-xs text-destructive">{backup.errorMessage}</p>
+              <p className="text-xs text-danger">{backup.errorMessage}</p>
             )}
           </div>
         </div>
@@ -65,23 +92,23 @@ export function BackupCard({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             size="sm"
             disabled={isActionDisabled}
             onClick={() => onDownload(backup)}
           >
-            <Download className="h-4 w-4" />
+            <Download className="size-4" />
             {isApiMode ? 'Download ZIP' : 'Download (Demo)'}
           </Button>
           {isApiMode && onValidate && (
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={isActionDisabled}
               onClick={() => onValidate(backup)}
             >
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="size-4" />
               Validate
             </Button>
           )}
@@ -92,25 +119,24 @@ export function BackupCard({
             disabled={isActionDisabled}
             onClick={() => onRestore(backup)}
           >
-            <RotateCcw className="h-4 w-4" />
+            <RotateCcw className="size-4" />
             Restore
           </Button>
           {onDelete && (
             <Button
               type="button"
-              variant="outline"
+              variant="danger-ghost"
               size="sm"
               disabled={isProcessing}
               aria-label={`Delete backup ${backup.name}`}
               onClick={() => onDelete(backup)}
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive border-destructive/30"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="size-4" />
               Delete
             </Button>
           )}
         </div>
-      </CardContent>
+      </div>
     </Card>
   )
 }

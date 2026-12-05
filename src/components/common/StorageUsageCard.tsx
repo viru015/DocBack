@@ -1,8 +1,8 @@
 import { HardDrive } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Progress } from '@/components/ui/progress'
+import { Card } from '@/components/ui/card'
 import { STORAGE_QUOTA_BYTES } from '@/utils/constants'
 import { formatBytes, getStorageUsagePercentage } from '@/utils/formatters'
+import { cn } from '@/lib/utils'
 
 interface StorageUsageCardProps {
   usedBytes: number
@@ -20,36 +20,40 @@ export function StorageUsageCard({
   const percentage = getStorageUsagePercentage(usedBytes, quotaBytes)
 
   return (
-    <Card>
-      <CardHeader className={compact ? 'p-4 pb-2' : 'pb-3'}>
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent/15 text-accent">
-              <HardDrive className="h-4 w-4" />
-            </span>
-            Storage Usage
-          </CardTitle>
-          <span className="text-xs font-medium text-muted-foreground">
-            {percentage}% used
+    <Card className={compact ? 'p-4' : 'p-5'}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+          <span className="flex size-7 items-center justify-center rounded-sm bg-primary-soft text-on-soft">
+            <HardDrive className="size-4" />
           </span>
+          Storage used
         </div>
-      </CardHeader>
-      <CardContent className={compact ? 'p-4 pt-0 space-y-2.5' : 'space-y-3'}>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-lg font-bold text-foreground">{formatBytes(usedBytes)}</span>
-          <span className="text-xs text-muted-foreground">
-            of {formatBytes(quotaBytes, 0)} student vault
-          </span>
-        </div>
-        <Progress
-          value={percentage}
-          indicatorClassName={percentage > 85 ? 'bg-amber-500' : 'bg-accent'}
+        <span className="tnum text-xs font-medium text-ink-3">{percentage}% used</span>
+      </div>
+
+      <div className="mt-3 flex items-baseline justify-between gap-2">
+        <span className="font-display tnum text-[24px] leading-none text-ink">
+          {formatBytes(usedBytes)}
+        </span>
+        <span className="text-xs text-ink-3">
+          of {formatBytes(quotaBytes, 0)} student vault
+        </span>
+      </div>
+
+      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface-3">
+        <div
+          className={cn(
+            'h-full rounded-full transition-[width] duration-500 ease-out',
+            percentage > 85 ? 'bg-warning' : 'bg-primary',
+          )}
+          style={{ width: `${Math.max(0, Math.min(100, percentage))}%` }}
         />
-        <p className="text-xs text-muted-foreground">
-          {documentCount} {documentCount === 1 ? 'document' : 'documents'} indexed in your student
-          vault
-        </p>
-      </CardContent>
+      </div>
+
+      <p className="mt-2.5 text-xs text-ink-3">
+        {documentCount} {documentCount === 1 ? 'document' : 'documents'} indexed in your
+        library
+      </p>
     </Card>
   )
 }

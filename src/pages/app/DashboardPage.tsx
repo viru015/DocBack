@@ -8,15 +8,17 @@ import {
   Files,
   FolderKanban,
   FolderPlus,
-  Tags,
+  History,
   Upload,
 } from 'lucide-react'
-import { CategoryBadge } from '@/components/common/CategoryBadge'
+import { CategoryDot } from '@/components/common/CategoryBadge'
+import { DocThumb } from '@/components/common/DocThumb'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
 import { ReminderCard } from '@/components/common/ReminderCard'
 import { StatCard } from '@/components/common/StatCard'
 import { StorageUsageCard } from '@/components/common/StorageUsageCard'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -29,11 +31,18 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Progress } from '@/components/ui/progress'
 import { useAppState } from '@/hooks/useAppState'
 import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
-import { formatBytes, formatDate, formatDateTime, getReminderStatus } from '@/utils/formatters'
+import { formatBytes, getReminderStatus, relTime } from '@/utils/formatters'
+import { getCategoryHex, THUMB_SIZES } from '@/utils/visualTokens'
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 12) return 'Good morning'
+  if (hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -51,7 +60,7 @@ export function DashboardPage() {
   } = useAppState()
 
   const categoryBreakdown = useMemo(() => {
-    const totalDocs = documents.length || 1
+    const totalBytes = documents.reduce((sum, d) => sum + d.fileSizeBytes, 0) || 1
     const categoryNames =
       categories.length > 0 ? categories.map((c) => c.name) : DOCUMENT_CATEGORIES
     return categoryNames.map((category) => {
@@ -61,7 +70,7 @@ export function DashboardPage() {
         category,
         count: items.length,
         bytes,
-        pct: Math.round((items.length / totalDocs) * 100),
+        pct: Math.round((bytes / totalBytes) * 100),
       }
     })
   }, [categories, documents])
@@ -103,6 +112,7 @@ export function DashboardPage() {
   )
 
   const overdueCount = reminders.filter((r) => getReminderStatus(r) === 'overdue').length
+  const firstName = profile.fullName.trim().split(/\s+/)[0] || 'Student'
 
   const handleQuickCreateFolder = () => {
     const trimmed = newFolderName.trim()
@@ -119,34 +129,35 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={`Welcome back, ${profile.fullName.split(' ')[0]}`}
-        description={`${profile.institution} · ${profile.academicYear}`}
+        eyebrow={`${profile.institution} · ${profile.academicYear}`}
+        title={`${getTimeGreeting()}, ${firstName}`}
+        description="A calm view of your academic documents, upcoming deadlines, and backup snapshots."
         actions={
           <>
-            <Button type="button" variant="outline" onClick={() => setCreateFolderOpen(true)}>
-              <FolderPlus className="h-4 w-4" />
-              New Folder
+            <Button type="button" variant="secondary" onClick={() => setCreateFolderOpen(true)}>
+              <FolderPlus className="size-4" />
+              New folder
             </Button>
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <Link to="/backup">
-                <ArchiveRestore className="h-4 w-4" />
-                Backup Shortcut
+                <ArchiveRestore className="size-4" />
+                Back up
               </Link>
             </Button>
             <Button asChild>
               <Link to="/upload">
-                <Upload className="h-4 w-4" />
-                Upload Document
+                <Upload className="size-4" />
+                Upload document
               </Link>
             </Button>
           </>
         }
       />
 
-      {/* Top stats + storage */}
+      {/* KPI Metrics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Total Documents"
+          label="Documents"
           value={documents.length}
           helper={`Across ${categories.length || 6} categories`}
           icon={Files}
@@ -154,15 +165,15 @@ export function DashboardPage() {
           onClick={() => navigate('/documents')}
         />
         <StatCard
-          label="Total Folders"
+          label="Folders"
           value={folders.length}
-          helper="Structured academic folders"
+          helper="Structured folders"
           icon={FolderKanban}
           tone="accent"
           onClick={() => navigate('/folders')}
         />
         <StatCard
-          label="Active Reminders"
+          label="Open reminders"
           value={reminders.filter((r) => !r.completed).length}
           helper={
             overdueCount > 0
@@ -170,7 +181,7 @@ export function DashboardPage() {
               : 'All upcoming deadlines on track'
           }
           icon={BellRing}
-          tone={overdueCount > 0 ? 'warning' : 'primary'}
+          tone={overdueCount > 0 ? 'warning' : 'neutral'}
           onClick={() => navigate('/reminders')}
         />
         <StorageUsageCard
@@ -181,88 +192,200 @@ export function DashboardPage() {
         />
       </div>
 
-      {/* Main two-column dashboard content */}
+      {/* Main asymmetric 7 / 5 layout */}
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Recent Documents */}
-        <Card className="lg:col-span-7">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border pb-4">
-            <div>
-              <CardTitle>Recent Documents</CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Latest files added or updated in your vault
-              </p>
-            </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/documents">
-                View all
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            {recentDocuments.length === 0 ? (
-              <div className="p-5">
-                <EmptyState
-                  icon={Files}
-                  title="No documents yet"
-                  description="Upload your first marksheet, resume, or certificate to get started."
-                  action={
-                    <Button asChild size="sm">
-                      <Link to="/upload">Upload Document</Link>
-                    </Button>
-                  }
-                />
+        {/* Left column: Recently uploaded + Recent activity */}
+        <div className="min-w-0 space-y-6 lg:col-span-7">
+          <Card className="overflow-hidden">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-line pb-3.5">
+              <div>
+                <CardTitle>Recently uploaded</CardTitle>
+                <p className="mt-0.5 text-xs text-ink-3">
+                  Latest documents added to your library
+                </p>
               </div>
-            ) : (
-              <div className="divide-y divide-border">
-                {recentDocuments.map((doc) => (
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/documents">
+                  View all
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="p-0">
+              {recentDocuments.length === 0 ? (
+                <div className="p-5">
+                  <EmptyState
+                    icon={Files}
+                    title="No documents yet"
+                    description="Upload your first marksheet, resume, or certificate to get started."
+                    action={
+                      <Button asChild size="sm">
+                        <Link to="/upload">Upload Document</Link>
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : (
+                <div className="divide-y divide-line">
+                  {recentDocuments.map((doc) => (
+                    <Link
+                      key={doc.id}
+                      to={`/documents/${doc.id}`}
+                      className="group flex items-center gap-3.5 px-4 py-3 transition-colors hover:bg-surface-2/60 sm:px-5"
+                    >
+                      <DocThumb doc={doc} size="sm" className={THUMB_SIZES.sm} />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="truncate text-[13.5px] font-medium text-ink group-hover:text-primary transition-colors">
+                          {doc.title}
+                        </p>
+                        <p className="min-w-0 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
+                          <CategoryDot category={doc.category} className="size-1.5" />
+                          <span>{doc.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate">
+                            {doc.folderId ? folderNameMap[doc.folderId] : 'Unfiled'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tnum">{formatBytes(doc.fileSizeBytes)}</span>
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs text-ink-4">
+                        {relTime(doc.uploadDate)}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-line pb-3.5">
+              <div>
+                <CardTitle className="flex items-center gap-2">
+                  <History className="size-4 text-primary" />
+                  Recent Activity
+                </CardTitle>
+                <p className="mt-0.5 text-xs text-ink-3">
+                  Latest document, folder, reminder, and snapshot events
+                </p>
+              </div>
+            </CardHeader>
+            <CardContent className="pt-4">
+              {activityLogs.length === 0 ? (
+                <EmptyState
+                  icon={Activity}
+                  title="No activity recorded yet"
+                  description="Actions like uploading documents or creating folders will appear here."
+                  className="border-0 shadow-none"
+                />
+              ) : (
+                <ul className="space-y-0">
+                  {activityLogs.slice(0, 6).map((log, idx, arr) => (
+                    <li
+                      key={log.id}
+                      className="relative flex gap-3 pb-4 last:pb-0"
+                    >
+                      {idx < arr.length - 1 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-[11px] top-6 bottom-0 w-px bg-line"
+                        />
+                      )}
+                      <span className="relative z-10 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2">
+                        <span className="size-2 rounded-full bg-primary" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13.5px] text-ink">{log.summary}</p>
+                        <p className="mt-0.5 text-xs text-ink-3">
+                          {log.action} · {relTime(log.timestamp)}
+                        </p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right column: Storage segmentation + Reminders + Backup summary */}
+        <div className="min-w-0 space-y-6 lg:col-span-5">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-line pb-3.5">
+              <div>
+                <CardTitle>Categories breakdown</CardTitle>
+                <p className="mt-0.5 text-xs text-ink-3">
+                  Library distribution across categories
+                </p>
+              </div>
+              <Button asChild variant="ghost" size="sm">
+                <Link to="/categories">
+                  Manage
+                  <ArrowRight className="size-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-4">
+              {/* Segmented distribution bar matching prototype StorageWidget */}
+              <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-surface-3">
+                {categoryBreakdown
+                  .filter((c) => c.bytes > 0)
+                  .map((c) => (
+                    <div
+                      key={c.category}
+                      title={`${c.category}: ${formatBytes(c.bytes)}`}
+                      style={{
+                        width: `${Math.max(3, c.pct)}%`,
+                        background: getCategoryHex(c.category),
+                      }}
+                    />
+                  ))}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+                {categoryBreakdown.map((item) => (
                   <Link
-                    key={doc.id}
-                    to={`/documents/${doc.id}`}
-                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-secondary/50"
+                    key={item.category}
+                    to={`/documents?category=${encodeURIComponent(item.category)}`}
+                    className="flex items-center justify-between gap-2 rounded-md border border-line/70 px-3 py-2 text-xs transition-colors hover:bg-surface-2/70"
                   >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {doc.title}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {doc.folderId ? folderNameMap[doc.folderId] : 'Unfiled'} ·{' '}
-                        {formatBytes(doc.fileSizeBytes)} · Uploaded {formatDate(doc.uploadDate)}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <CategoryBadge category={doc.category} />
-                    </div>
+                    <span className="flex items-center gap-2 font-medium text-ink">
+                      <CategoryDot category={item.category} />
+                      {item.category}
+                    </span>
+                    <span className="tnum text-ink-3">
+                      {item.count} {item.count === 1 ? 'file' : 'files'} ·{' '}
+                      {formatBytes(item.bytes)}
+                    </span>
                   </Link>
                 ))}
               </div>
-            )}
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
 
-        {/* Upcoming Reminders & Quick Backup card */}
-        <div className="space-y-6 lg:col-span-5">
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-line pb-3.5">
               <div>
-                <CardTitle>Upcoming Reminders</CardTitle>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Deadlines, exams, and document renewals
+                <CardTitle>Upcoming reminders</CardTitle>
+                <p className="mt-0.5 text-xs text-ink-3">
+                  Deadlines, exams, and renewals
                 </p>
               </div>
               <Button asChild variant="ghost" size="sm">
                 <Link to="/reminders">
-                  Manage
-                  <ArrowRight className="h-4 w-4" />
+                  All
+                  <ArrowRight className="size-3.5" />
                 </Link>
               </Button>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="pt-4 space-y-2.5">
               {upcomingAndOverdueReminders.length === 0 ? (
                 <EmptyState
                   icon={BellRing}
                   title="No pending reminders"
                   description="Add reminders for exam dates, scholarship forms, or ID renewals."
+                  className="border-0 shadow-none"
                 />
               ) : (
                 upcomingAndOverdueReminders.map((rem) => (
@@ -280,103 +403,34 @@ export function DashboardPage() {
             </CardContent>
           </Card>
 
-          <Card>
-            <CardContent className="flex items-center justify-between gap-4 p-5">
-              <div className="space-y-1 min-w-0">
-                <p className="text-sm font-semibold text-foreground">
-                  Backup & Recovery Status
-                </p>
-                <p className="text-xs text-muted-foreground">
+          <Card className="p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <p className="text-[14px] font-semibold text-ink">Backups & Snapshots</p>
+                  <Badge variant={backups.length > 0 ? 'success' : 'warning'} dot>
+                    {backups.length > 0 ? 'Protected' : 'None yet'}
+                  </Badge>
+                </div>
+                <p className="truncate text-xs text-ink-3">
                   {backups.length > 0
-                    ? `Latest snapshot: ${backups[0].name} (Demo)`
-                    : 'No simulated backups recorded yet.'}
+                    ? `Latest: ${backups[0].name} · ${relTime(backups[0].createdAt)}`
+                    : 'Create a portable ZIP backup of your library anytime.'}
                 </p>
               </div>
               <Button asChild variant="secondary" size="sm" className="shrink-0">
                 <Link to="/backup">Open</Link>
               </Button>
-            </CardContent>
+            </div>
           </Card>
         </div>
-      </div>
-
-      {/* Category Breakdown & Recent Activity */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <Card className="lg:col-span-6">
-          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
-            <div>
-              <CardTitle className="flex items-center gap-2">
-                <Tags className="h-4 w-4 text-primary" />
-                Category Breakdown
-              </CardTitle>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Document distribution across your 6 student categories
-              </p>
-            </div>
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/categories">
-                Categories
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {categoryBreakdown.map((item) => (
-              <Link
-                key={item.category}
-                to={`/documents?category=${encodeURIComponent(item.category)}`}
-                className="block rounded-lg border border-border/70 p-3 transition-colors hover:bg-secondary/50"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
-                  <span className="font-medium text-foreground">{item.category}</span>
-                  <span className="text-muted-foreground">
-                    {item.count} {item.count === 1 ? 'file' : 'files'} · {formatBytes(item.bytes)}
-                  </span>
-                </div>
-                <Progress value={item.count === 0 ? 0 : item.pct} className="h-1.5" />
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-6">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-accent" />
-              Recent Activity
-            </CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Latest document, folder, reminder, and snapshot events
-            </p>
-          </CardHeader>
-          <CardContent>
-            {activityLogs.length === 0 ? (
-              <EmptyState
-                icon={Activity}
-                title="No activity recorded yet"
-                description="Actions like uploading documents or creating folders will appear here."
-              />
-            ) : (
-              <div className="divide-y divide-border">
-                {activityLogs.slice(0, 6).map((log) => (
-                  <div key={log.id} className="py-3 first:pt-0 last:pb-0 space-y-0.5">
-                    <p className="text-sm text-foreground">{log.summary}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {log.action} · {formatDateTime(log.timestamp)}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
       </div>
 
       {/* Quick Create Folder Dialog */}
       <Dialog open={createFolderOpen} onOpenChange={setCreateFolderOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Create a New Folder</DialogTitle>
+            <DialogTitle>New folder</DialogTitle>
             <DialogDescription>
               Group related transcripts, receipts, or internship files together.
             </DialogDescription>
@@ -398,18 +452,18 @@ export function DashboardPage() {
                 }
               }}
             />
-            {folderError && <p className="text-xs text-destructive">{folderError}</p>}
+            {folderError && <p className="text-xs text-danger">{folderError}</p>}
           </div>
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               onClick={() => setCreateFolderOpen(false)}
             >
               Cancel
             </Button>
             <Button type="button" onClick={handleQuickCreateFolder}>
-              Create Folder
+              Create folder
             </Button>
           </DialogFooter>
         </DialogContent>

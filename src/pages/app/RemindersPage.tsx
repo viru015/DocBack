@@ -30,7 +30,7 @@ import { useAppState } from '@/hooks/useAppState'
 import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { ReminderItem, ReminderType } from '@/types'
 import { REMINDER_TYPES } from '@/utils/constants'
-import { getReminderStatus } from '@/utils/formatters'
+import { dueInfo, getReminderStatus } from '@/utils/formatters'
 
 const reminderSchema = z.object({
   title: z.string().min(3, 'Reminder title must be at least 3 characters.'),
@@ -128,11 +128,38 @@ export function RemindersPage() {
     const sorted = [...reminders].sort(
       (a, b) => new Date(a.dueAt).getTime() - new Date(b.dueAt).getTime(),
     )
+    const active = sorted.filter((r) => !r.completed)
     return {
       all: sorted,
+      active,
       upcoming: sorted.filter((r) => getReminderStatus(r) === 'upcoming'),
       overdue: sorted.filter((r) => getReminderStatus(r) === 'overdue'),
       completed: sorted.filter((r) => getReminderStatus(r) === 'completed'),
+      buckets: [
+        {
+          label: 'Overdue',
+          danger: true,
+          items: active.filter((r) => dueInfo(r.dueAt).days < 0),
+        },
+        {
+          label: 'Today',
+          danger: false,
+          items: active.filter((r) => dueInfo(r.dueAt).days === 0),
+        },
+        {
+          label: 'Next 7 days',
+          danger: false,
+          items: active.filter((r) => {
+            const d = dueInfo(r.dueAt).days
+            return d >= 1 && d <= 7
+          }),
+        },
+        {
+          label: 'Later',
+          danger: false,
+          items: active.filter((r) => dueInfo(r.dueAt).days > 7),
+        },
+      ].filter((b) => b.items.length > 0),
     }
   }, [reminders])
 
@@ -165,8 +192,8 @@ export function RemindersPage() {
           description={emptyDesc}
           action={
             <Button type="button" size="sm" onClick={openCreateDialog}>
-              <Plus className="h-4 w-4" />
-              New Reminder
+              <Plus className="size-4" />
+              New reminder
             </Button>
           }
         />
@@ -195,30 +222,59 @@ export function RemindersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Reminders"
-        description="Track document renewals, exam dates, fee deadlines, and application milestones."
+        description={`${grouped.active.length} active · ${grouped.overdue.length} overdue · Track renewals, exam dates, and application deadlines.`}
         actions={
           <Button type="button" onClick={openCreateDialog}>
-            <Plus className="h-4 w-4" />
-            Create Reminder
+            <Plus className="size-4" />
+            New reminder
           </Button>
         }
       />
 
-      <Tabs defaultValue="all" className="space-y-4">
+      <Tabs defaultValue="active" className="space-y-4">
         <TabsList className="w-full sm:w-auto flex flex-wrap h-auto">
-          <TabsTrigger value="all">All ({grouped.all.length})</TabsTrigger>
+          <TabsTrigger value="active">Active ({grouped.active.length})</TabsTrigger>
           <TabsTrigger value="upcoming">Upcoming ({grouped.upcoming.length})</TabsTrigger>
           <TabsTrigger value="overdue">Overdue ({grouped.overdue.length})</TabsTrigger>
           <TabsTrigger value="completed">Completed ({grouped.completed.length})</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="all">
-          {renderList(
-            grouped.all,
-            'No reminders yet',
-            'Create your first reminder to stay ahead of deadlines and renewals.',
+        <TabsContent value="active" className="space-y-6">
+          {grouped.active.length === 0 ? (
+            renderList(
+              [],
+              'You are all caught up',
+              'Add reminders for exam dates, scholarship forms, or ID renewals.',
+            )
+          ) : (
+            grouped.buckets.map((bucket) => (
+              <section key={bucket.label} className="space-y-2.5">
+                <h2
+                  className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${
+                    bucket.danger ? 'text-danger' : 'text-ink-4'
+                  }`}
+                >
+                  {bucket.label} · {bucket.items.length}
+                </h2>
+                <div className="space-y-2.5">
+                  {bucket.items.map((rem) => (
+                    <ReminderCard
+                      key={rem.id}
+                      reminder={rem}
+                      linkedDocument={
+                        rem.linkedDocumentId ? docMap[rem.linkedDocumentId] : undefined
+                      }
+                      onToggleComplete={toggleReminderCompleted}
+                      onEdit={openEditDialog}
+                      onDelete={deleteReminder}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))
           )}
         </TabsContent>
+
         <TabsContent value="upcoming">
           {renderList(
             grouped.upcoming,
@@ -253,7 +309,7 @@ export function RemindersPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {editingReminder ? 'Edit Reminder' : 'Create Reminder'}
+              {editingReminder ? 'Edit reminder' : 'New reminder'}
             </DialogTitle>
             <DialogDescription>
               Schedule a deadline and optionally link it to a document in your library.
@@ -269,7 +325,7 @@ export function RemindersPage() {
                 {...register('title')}
               />
               {errors.title && (
-                <p className="text-xs text-destructive">{errors.title.message}</p>
+                <p className="text-xs text-danger">{errors.title.message}</p>
               )}
             </div>
 
@@ -300,14 +356,14 @@ export function RemindersPage() {
                 <Label htmlFor="rem-date">Date</Label>
                 <Input id="rem-date" type="date" {...register('date')} />
                 {errors.date && (
-                  <p className="text-xs text-destructive">{errors.date.message}</p>
+                  <p className="text-xs text-danger">{errors.date.message}</p>
                 )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="rem-time">Time</Label>
                 <Input id="rem-time" type="time" {...register('time')} />
                 {errors.time && (
-                  <p className="text-xs text-destructive">{errors.time.message}</p>
+                  <p className="text-xs text-danger">{errors.time.message}</p>
                 )}
               </div>
             </div>
@@ -347,13 +403,13 @@ export function RemindersPage() {
             <DialogFooter>
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 onClick={() => setDialogOpen(false)}
               >
                 Cancel
               </Button>
               <Button type="submit">
-                {editingReminder ? 'Save Changes' : 'Save Reminder'}
+                {editingReminder ? 'Save changes' : 'Save reminder'}
               </Button>
             </DialogFooter>
           </form>

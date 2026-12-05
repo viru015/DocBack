@@ -88,31 +88,31 @@ export function OAuthCallbackPage() {
             role="alert"
             className={
               effectiveFailure.isCancelled
-                ? 'flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/10 p-3 text-xs text-primary'
-                : 'flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive'
+                ? 'flex items-start gap-2 rounded-md border border-primary/25 bg-primary-soft p-3 text-xs text-on-soft'
+                : 'flex items-start gap-2 rounded-md border border-danger/30 bg-danger-soft p-3 text-xs text-danger'
             }
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{effectiveFailure.message}</span>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row">
             {isAuthenticated ? (
-              <Button asChild className="w-full">
+              <Button asChild size="lg" className="w-full">
                 <Link to="/settings">
-                  <ArrowLeft className="h-4 w-4" />
+                  <ArrowLeft className="size-4" />
                   Back to Settings
                 </Link>
               </Button>
             ) : (
               <>
-                <Button asChild className="w-full">
+                <Button asChild size="lg" className="w-full">
                   <Link to="/login">
-                    <ArrowLeft className="h-4 w-4" />
+                    <ArrowLeft className="size-4" />
                     Back to Sign In
                   </Link>
                 </Button>
-                <Button asChild variant="outline" className="w-full">
+                <Button asChild variant="secondary" size="lg" className="w-full">
                   <Link to="/register">Create Account</Link>
                 </Button>
               </>
@@ -131,11 +131,11 @@ export function OAuthCallbackPage() {
       <div
         role="status"
         aria-live="polite"
-        className="flex flex-col items-center justify-center gap-3 py-6 text-center"
+        className="flex flex-col items-center justify-center gap-3 py-8 text-center"
       >
-        <Loader2 className="h-7 w-7 animate-spin text-primary" />
-        <p className="text-sm font-medium text-foreground">Completing Google authentication...</p>
-        <p className="text-xs text-muted-foreground">
+        <Loader2 className="size-7 animate-spin text-primary" />
+        <p className="text-sm font-medium text-ink">Completing Google authentication...</p>
+        <p className="text-xs text-ink-3">
           You will be redirected to your dashboard automatically.
         </p>
       </div>

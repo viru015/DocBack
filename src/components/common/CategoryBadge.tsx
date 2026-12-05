@@ -1,18 +1,83 @@
+import {
+  Archive,
+  Award,
+  Briefcase,
+  Fingerprint,
+  GraduationCap,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
-import type { DocumentCategory } from '@/types'
 import { cn } from '@/lib/utils'
+import type { DocumentCategory } from '@/types'
+import { getCategoryHex } from '@/utils/visualTokens'
 
-const CATEGORY_STYLES: Record<string, string> = {
-  Academic: 'border-primary/25 bg-primary/15 text-primary',
-  Identity: 'border-indigo-500/25 bg-indigo-500/15 text-indigo-400',
-  Certificates: 'border-accent/25 bg-accent/15 text-accent',
-  Career: 'border-sky-500/25 bg-sky-500/15 text-sky-400',
-  Financial: 'border-amber-500/25 bg-amber-500/15 text-amber-500',
-  Others: 'border-border bg-secondary text-muted-foreground',
+const CATEGORY_ICONS: Record<string, LucideIcon> = {
+  Academic: GraduationCap,
+  Identity: Fingerprint,
+  Financial: Wallet,
+  Career: Briefcase,
+  Certificates: Award,
+  Others: Archive,
 }
 
-const DEFAULT_CUSTOM_CATEGORY_STYLE =
-  'border-violet-500/25 bg-violet-500/15 text-violet-400'
+export function CategoryIcon({
+  name,
+  className,
+  strokeWidth = 1.75,
+}: {
+  name: string
+  className?: string
+  strokeWidth?: number
+}) {
+  const Icon = CATEGORY_ICONS[name] ?? Archive
+  return <Icon className={className} strokeWidth={strokeWidth} />
+}
+
+export function CategoryDot({
+  category,
+  className,
+}: {
+  category: string
+  className?: string
+}) {
+  return (
+    <span
+      className={cn('inline-block size-2 shrink-0 rounded-full', className)}
+      style={{ background: getCategoryHex(category) }}
+    />
+  )
+}
+
+export function CategoryIconWell({
+  category,
+  size = 'md',
+  className,
+}: {
+  category: string
+  size?: 'sm' | 'md' | 'lg'
+  className?: string
+}) {
+  const hex = getCategoryHex(category)
+  const dims =
+    size === 'sm'
+      ? 'size-6 rounded-xs'
+      : size === 'lg'
+        ? 'size-11 rounded-md'
+        : 'size-9 rounded-md'
+  const icon = size === 'lg' ? 'size-5' : size === 'sm' ? 'size-3.5' : 'size-4'
+  return (
+    <span
+      className={cn('inline-flex shrink-0 items-center justify-center', dims, className)}
+      style={{
+        background: `color-mix(in srgb, ${hex} 14%, transparent)`,
+        color: hex,
+      }}
+    >
+      <CategoryIcon name={category} className={icon} />
+    </span>
+  )
+}
 
 interface CategoryBadgeProps {
   category: DocumentCategory
@@ -21,14 +86,8 @@ interface CategoryBadgeProps {
 
 export function CategoryBadge({ category, className }: CategoryBadgeProps) {
   return (
-    <Badge
-      variant="outline"
-      className={cn(
-        'font-medium',
-        CATEGORY_STYLES[category] ?? DEFAULT_CUSTOM_CATEGORY_STYLE,
-        className,
-      )}
-    >
+    <Badge variant="secondary" className={cn('gap-1.5 font-medium', className)}>
+      <CategoryDot category={category} />
       {category}
     </Badge>
   )

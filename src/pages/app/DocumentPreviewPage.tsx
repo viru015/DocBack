@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Download,
   FileQuestion,
+  Folder,
   Pencil,
   Trash2,
 } from 'lucide-react'
-import { CategoryBadge } from '@/components/common/CategoryBadge'
+import { CategoryDot } from '@/components/common/CategoryBadge'
 import { ConfirmationDialog } from '@/components/common/ConfirmationDialog'
+import { KindPill } from '@/components/common/DocThumb'
 import { DocumentPreview } from '@/components/common/DocumentPreview'
 import { EmptyState } from '@/components/common/EmptyState'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -41,7 +42,7 @@ import { useAppState } from '@/hooks/useAppState'
 import { ignoreAlreadyReportedActionError } from '@/services/authRequestRunner'
 import type { DocumentCategory } from '@/types'
 import { DOCUMENT_CATEGORIES } from '@/utils/constants'
-import { formatBytes, formatDate } from '@/utils/formatters'
+import { formatBytes, formatDate, relTime } from '@/utils/formatters'
 
 export function DocumentPreviewPage() {
   const { id } = useParams<{ id: string }>()
@@ -128,7 +129,7 @@ export function DocumentPreviewPage() {
         description="This document may have been deleted or the URL is no longer valid."
         action={
           <Button asChild>
-            <Link to="/documents">Return to My Documents</Link>
+            <Link to="/documents">Return to All documents</Link>
           </Button>
         }
       />
@@ -175,95 +176,134 @@ export function DocumentPreviewPage() {
   }
 
   const detailsPanel = (
-    <Card className="h-fit">
-      <CardHeader className="border-b border-border pb-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="space-y-1 min-w-0">
-            <CardTitle className="break-words text-base">{document.title}</CardTitle>
-            <p className="truncate text-xs text-muted-foreground">{document.fileName}</p>
+    <Card className="h-fit overflow-hidden">
+      <CardHeader className="border-b border-line pb-4">
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <KindPill fileType={document.fileType} className="mt-0.5 shrink-0" />
+            <div className="min-w-0">
+              <CardTitle className="break-words text-[15px]">{document.title}</CardTitle>
+              <p className="mt-0.5 truncate text-xs text-ink-3">{document.fileName}</p>
+            </div>
           </div>
-          <CategoryBadge category={document.category} className="shrink-0" />
         </div>
       </CardHeader>
 
       <CardContent className="p-5 space-y-5">
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-          <div>
-            <dt className="text-xs text-muted-foreground">File type</dt>
-            <dd className="font-medium text-foreground mt-0.5">{document.fileType}</dd>
+        <div>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+            Properties
+          </h4>
+          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-4">
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Type
+              </dt>
+              <dd className="mt-0.5 text-[13px] text-ink">{document.fileType} file</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Size
+              </dt>
+              <dd className="tnum mt-0.5 text-[13px] text-ink">
+                {formatBytes(document.fileSizeBytes)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Category
+              </dt>
+              <dd className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] text-ink">
+                <CategoryDot category={document.category} />
+                {document.category}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Folder
+              </dt>
+              <dd className="mt-0.5 text-[13px] text-ink truncate">
+                {document.folderId ? (
+                  <Link
+                    to={`/documents?folder=${document.folderId}`}
+                    className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                  >
+                    <Folder className="size-3.5 shrink-0" />
+                    <span className="truncate">{folderName}</span>
+                  </Link>
+                ) : (
+                  <span className="text-ink-3">{folderName}</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Uploaded
+              </dt>
+              <dd className="mt-0.5 text-[13px] text-ink">
+                {formatDate(document.uploadDate)}{' '}
+                <span className="text-xs text-ink-3">({relTime(document.uploadDate)})</span>
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Issue date
+              </dt>
+              <dd className="mt-0.5 text-[13px] text-ink">
+                {document.issueDate ? formatDate(document.issueDate) : 'Not set'}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+                Expiry date
+              </dt>
+              <dd className="mt-0.5 text-[13px] text-ink">
+                {document.expiryDate ? formatDate(document.expiryDate) : 'No expiry date'}
+              </dd>
+            </div>
+          </dl>
+        </div>
+
+        <div className="border-t border-line pt-4">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
+            Tags
+          </h4>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {document.tags && document.tags.length > 0 ? (
+              document.tags.map((tag) => (
+                <TagBadge key={tag.id} name={tag.name} color={tag.color} showIcon />
+              ))
+            ) : (
+              <span className="text-xs text-ink-3">No tags assigned</span>
+            )}
           </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">File size</dt>
-            <dd className="font-medium text-foreground mt-0.5">
-              {formatBytes(document.fileSizeBytes)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Category</dt>
-            <dd className="font-medium text-foreground mt-0.5">{document.category}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Folder</dt>
-            <dd className="font-medium text-foreground mt-0.5 truncate">{folderName}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Upload date</dt>
-            <dd className="font-medium text-foreground mt-0.5">
-              {formatDate(document.uploadDate)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Issue date</dt>
-            <dd className="font-medium text-foreground mt-0.5">
-              {formatDate(document.issueDate)}
-            </dd>
-          </div>
-          <div className="col-span-2">
-            <dt className="text-xs text-muted-foreground">Expiry date</dt>
-            <dd className="font-medium text-foreground mt-0.5">
-              {document.expiryDate ? formatDate(document.expiryDate) : 'No expiry date'}
-            </dd>
-          </div>
-          <div className="col-span-2">
-            <dt className="text-xs text-muted-foreground">Tags</dt>
-            <dd className="mt-1 flex flex-wrap gap-1.5">
-              {document.tags && document.tags.length > 0 ? (
-                document.tags.map((tag) => (
-                  <TagBadge key={tag.id} name={tag.name} color={tag.color} showIcon />
-                ))
-              ) : (
-                <span className="text-xs text-muted-foreground">No tags assigned</span>
-              )}
-            </dd>
-          </div>
-        </dl>
+        </div>
 
         {document.description && (
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          <div className="rounded-md border border-line bg-surface-2/60 p-3 text-xs leading-5 text-ink-2">
             {document.description}
           </div>
         )}
 
-        <div className="flex flex-col gap-2 border-t border-border pt-4">
-          <Button type="button" variant="outline" onClick={openEditDialog}>
-            <Pencil className="h-4 w-4" />
-            Edit Details
+        <div className="flex flex-col gap-2 border-t border-line pt-4">
+          <Button type="button" onClick={() => void simulateDownloadDocument(document)}>
+            <Download className="size-4" />
+            {isApiMode ? 'Download File' : 'Download (Preview)'}
           </Button>
-          <Button
-            type="button"
-            onClick={() => void simulateDownloadDocument(document)}
-          >
-            <Download className="h-4 w-4" />
-            {isApiMode ? 'Download File' : 'Download (Mock)'}
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete Document
-          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button type="button" variant="secondary" onClick={openEditDialog}>
+              <Pencil className="size-4" />
+              Edit details
+            </Button>
+            <Button
+              type="button"
+              variant="danger-ghost"
+              onClick={() => setDeleteOpen(true)}
+            >
+              <Trash2 className="size-4" />
+              Delete
+            </Button>
+          </div>
         </div>
       </CardContent>
     </Card>
@@ -272,43 +312,36 @@ export function DocumentPreviewPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        back={{ to: '/documents', label: 'All documents' }}
         title={document.title}
-        description={`Viewing ${document.fileName} · ${document.category}`}
-        breadcrumb={
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Link to="/documents" className="inline-flex items-center gap-1 hover:text-foreground">
-              <ArrowLeft className="h-3.5 w-3.5" />
-              My Documents
-            </Link>
-          </div>
-        }
+        description={`${document.fileName} · ${document.category} · ${formatBytes(document.fileSizeBytes)}`}
         actions={
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={!prevDoc}
               onClick={() => prevDoc && navigate(`/documents/${prevDoc.id}`)}
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="size-4" />
               Previous
             </Button>
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="sm"
               disabled={!nextDoc}
               onClick={() => nextDoc && navigate(`/documents/${nextDoc.id}`)}
             >
               Next
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="size-4" />
             </Button>
           </div>
         }
       />
 
-      {/* Desktop split-screen layout */}
+      {/* Desktop split-screen preview */}
       <div className="hidden lg:grid lg:grid-cols-12 lg:gap-6">
         <div className="lg:col-span-8">
           <DocumentPreview
@@ -320,12 +353,12 @@ export function DocumentPreviewPage() {
         <div className="lg:col-span-4">{detailsPanel}</div>
       </div>
 
-      {/* Mobile & Tablet tabbed view (Preview vs Details) */}
+      {/* Mobile & tablet tabs */}
       <div className="lg:hidden">
         <Tabs defaultValue="preview">
           <TabsList className="grid w-full grid-cols-2">
             <TabsTrigger value="preview">Preview</TabsTrigger>
-            <TabsTrigger value="details">Document Details</TabsTrigger>
+            <TabsTrigger value="details">Details</TabsTrigger>
           </TabsList>
           <TabsContent value="preview">
             <DocumentPreview
@@ -342,13 +375,13 @@ export function DocumentPreviewPage() {
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit Document Details</DialogTitle>
+            <DialogTitle>Edit document details</DialogTitle>
             <DialogDescription>
               Update metadata for {document.fileName}.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 py-1">
             <div className="space-y-1.5">
               <Label htmlFor="edit-doc-title">Document title</Label>
               <Input
@@ -432,11 +465,11 @@ export function DocumentPreviewPage() {
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+            <Button type="button" variant="secondary" onClick={() => setEditOpen(false)}>
               Cancel
             </Button>
             <Button type="button" disabled={!editTitle.trim()} onClick={() => void handleSaveEdit()}>
-              Save Changes
+              Save changes
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -446,8 +479,8 @@ export function DocumentPreviewPage() {
       <ConfirmationDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete this document?"
-        description={`Are you sure you want to delete "${document.title}" from your local demo library?`}
+        title="Delete document?"
+        description={`Are you sure you want to permanently remove "${document.title}"?`}
         confirmLabel="Delete"
         variant="destructive"
         onConfirm={() => {

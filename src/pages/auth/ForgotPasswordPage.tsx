@@ -52,14 +52,22 @@ export function ForgotPasswordPage() {
       title="Reset your password"
       subtitle={
         isApiMode
-          ? 'Enter your registered email address to request a Supabase password reset link.'
+          ? 'Enter your email address and we will send a Supabase recovery link.'
           : 'Enter your account email and we will simulate a password recovery link.'
       }
+      footer={
+        <>
+          Remembered your password?{' '}
+          <Link to="/login" className="font-medium text-primary hover:underline">
+            Back to sign in
+          </Link>
+        </>
+      }
     >
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+      <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
         {submittedEmail && (
-          <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-500">
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-md border border-success/30 bg-success-soft p-3 text-xs text-success">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
             <span>
               {isApiMode ? (
                 <>
@@ -68,9 +76,9 @@ export function ForgotPasswordPage() {
                 </>
               ) : (
                 <>
-                  Simulated recovery confirmation: if{' '}
+                  Preview confirmation: if{' '}
                   <strong className="font-semibold">{submittedEmail}</strong> exists, a reset
-                  link would be sent there. No real email was dispatched in mock mode.
+                  link would be sent there. No real email was dispatched in preview mode.
                 </>
               )}
             </span>
@@ -78,41 +86,41 @@ export function ForgotPasswordPage() {
         )}
 
         {errorMessage && (
-          <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-md border border-danger/30 bg-danger-soft p-3 text-xs text-danger">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <Label htmlFor="forgot-email">Email address</Label>
-          <Input
-            id="forgot-email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@university.edu"
-            {...register('email')}
-          />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="forgot-email" className="text-[13px] font-medium text-ink-2">
+            Email address
+          </Label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-4" />
+            <Input
+              id="forgot-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@university.edu"
+              className="pl-9"
+              aria-invalid={errors.email ? true : undefined}
+              {...register('email')}
+            />
+          </div>
           {errors.email && (
-            <p className="text-xs text-destructive">{errors.email.message}</p>
+            <p className="text-xs text-danger">{errors.email.message}</p>
           )}
         </div>
 
-        <Button type="submit" className="w-full" disabled={isSubmitting}>
-          <Mail className="h-4 w-4" />
+        <Button type="submit" size="lg" className="mt-1 w-full" disabled={isSubmitting}>
+          <Mail className="size-4" />
           {isSubmitting
             ? 'Sending...'
             : isApiMode
-              ? 'Send Reset Link'
-              : 'Send Reset Link (Simulated)'}
+              ? 'Send reset link'
+              : 'Send reset link (Preview Mode)'}
         </Button>
-
-        <p className="text-center text-xs text-muted-foreground pt-1">
-          Remembered your password?{' '}
-          <Link to="/login" className="font-medium text-primary hover:underline">
-            Back to Login
-          </Link>
-        </p>
       </form>
     </AuthLayout>
   )
